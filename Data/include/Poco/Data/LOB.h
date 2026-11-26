@@ -285,7 +285,7 @@ public:
 		val.assign(_val.begin(), _val.end());
 	}
 
-	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -336,7 +336,7 @@ public:
 		val.assign(_val.begin(), _val.end());
 	}
 
-	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}

@@ -472,7 +472,7 @@ public:
 	virtual ~VarHolder() = default;
 		/// Destroys the VarHolder.
 
-	[[nodiscard]] virtual VarHolder* clone(Placeholder<VarHolder>* pHolder = nullptr) const = 0;
+	[[nodiscard]] virtual VarHolder* clone(Placeholder<VarHolder>* pHolder) const = 0;
 		/// Implementation must implement this function to
 		/// deep-copy the VarHolder.
 		/// If small object optimization is enabled (i.e. if
@@ -1112,7 +1112,7 @@ public:
 		return typeid(T);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -1293,7 +1293,7 @@ public:
 			VarHolder::convert(val);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -1437,7 +1437,7 @@ public:
 		UnicodeConverter::convert(text(), val);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -1588,7 +1588,7 @@ public:
 		json.append(_val ? "true" : "false");
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -1748,7 +1748,7 @@ public:
 		appendStringAsJSON(json);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -1951,7 +1951,7 @@ public:
 		uuid.parse(_val);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2153,7 +2153,7 @@ public:
 		ts = Impl::parseTimeValue<Timestamp>(toStdString());
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2247,7 +2247,7 @@ public:
 		Impl::containerToJSON(_val, json);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2345,7 +2345,7 @@ public:
 		Impl::containerToJSON(_val, json);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2448,7 +2448,7 @@ public:
 		Impl::containerToJSON(_val, json);
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2596,7 +2596,7 @@ public:
 		ts = _val.timestamp();
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2740,7 +2740,7 @@ public:
 		ts = _val.timestamp();
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2885,7 +2885,7 @@ public:
 		ts = _val;
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -2996,7 +2996,7 @@ public:
 		val = _val;
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}

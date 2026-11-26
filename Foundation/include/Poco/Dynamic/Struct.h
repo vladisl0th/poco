@@ -549,7 +549,7 @@ public:
 		throw BadCastException("Cannot cast Struct type to Timestamp");
 	}
 
-	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}

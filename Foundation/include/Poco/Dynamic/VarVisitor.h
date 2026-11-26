@@ -19,8 +19,11 @@
 
 
 #include "Poco/Dynamic/Var.h"
-#include <unordered_map>
+#include <concepts>
 #include <functional>
+#include <typeindex>
+#include <unordered_map>
+#include <utility>
 
 
 namespace Poco::Details {
@@ -29,32 +32,7 @@ namespace Poco::Details {
 #ifndef POCO_DOC
 
 
-struct TypeInfoHash
-{
-	[[nodiscard]] inline std::size_t operator()(std::type_info const& t) const { return t.hash_code(); }
-};
-
-
-struct EqualRef
-{
-	template <typename T>
-	[[nodiscard]] bool operator()(std::reference_wrapper<T> a, std::reference_wrapper<T> b) const
-	{
-		return a.get() == b.get();
-	}
-};
-
-
-using TypeInfoRef = std::reference_wrapper<std::type_info const>;
 using HandlerCaller = std::function<void(const Poco::Dynamic::Var&)>;
-
-
-template <typename T>
-using HandlerPointer = void (*)(const T&);
-
-
-template <typename T>
-using Handler = std::function<void(const T&)>;
 
 
 #endif // POCO_DOC
@@ -69,43 +47,31 @@ namespace Poco::Dynamic {
 class Foundation_API Visitor
 	/// VarVisitor class.
 {
-	std::unordered_map<Details::TypeInfoRef,
-			Details::HandlerCaller,
-			Details::TypeInfoHash,
-			Details::EqualRef> _handlers;
-	
 public:
-	template <typename T>
-	bool addHandler(const Details::Handler<T>& f)
+	template <typename T, typename F>
+		requires std::invocable<F&, const T&>
+	[[nodiscard]] bool addHandler(F handler)
 		/// Add handler for specific type T which holds in Var.
-		/// This method is more safe, because it saves copy of handler : lambda or std::function.
-		/// Returns true if handler was added.
+		/// The handler is anything that can be invoked with a const T&:
+		/// a lambda, a function object, a std::function or a function pointer.
+		/// A copy of it is stored.
+		/// Returns true if handler was added, false if there is a handler for T already.
 	{
-		auto result = _handlers.emplace(std::ref(typeid(T)),
-			Details::HandlerCaller([handler = f](const Poco::Dynamic::Var& x)
+		static_assert(std::copy_constructible<F>, "addHandler() requires a copy constructible handler");
+		auto result = _handlers.emplace(std::type_index(typeid(T)),
+			Details::HandlerCaller([handler = std::move(handler)](const Poco::Dynamic::Var& x) mutable
 			{
-				handler(x.extract<T>());
+				std::invoke(handler, x.extract<T>());
 			}));
 		return result.second;
 	}
-	
-	template <typename T>
-	bool addHandler(Details::HandlerPointer<T> f)
-		/// Add handler for specific type T which holds in Var.
-		/// This method is less safe, because it saves only copy of function pointer.
-		/// Returns true if handler was added.
-	{
-		auto result = _handlers.emplace(std::ref(typeid(T)),
-			Details::HandlerCaller([handlerPointer = f](const Poco::Dynamic::Var& x)
-			{
-				handlerPointer(x.extract<T>());
-			}));
-		return result.second;
-	}
-	
+
 	bool visit(const Poco::Dynamic::Var& x) const;
 		/// Find handler for held type and if it exists call handler.
 		/// Returns true if handler was found othrewise returns false.
+
+private:
+	std::unordered_map<std::type_index, Details::HandlerCaller> _handlers;
 };
 
 

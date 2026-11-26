@@ -357,9 +357,6 @@ private:
 	friend const ValueType* AnyCast(const Any*);
 
 	template <typename ValueType>
-	friend ValueType* UnsafeAnyCast(Any*);
-
-	template <typename ValueType>
 	friend const ValueType& RefAnyCast(const Any&);
 
 	template <typename ValueType>
@@ -500,30 +497,6 @@ template <typename ValueType>
 		throw BadCastException(s);
 	}
 	return *result;
-}
-
-
-template <typename ValueType>
-[[nodiscard]] ValueType* UnsafeAnyCast(Any* operand)
-	/// The "unsafe" versions of AnyCast are not part of the
-	/// public interface and may be removed at any time. They are
-	/// required where we know what type is stored in the any and can't
-	/// use typeid() comparison, e.g., when our types may travel across
-	/// different shared libraries.
-{
-	return &static_cast<Any::Holder<ValueType>*>(operand->content())->_held;
-}
-
-
-template <typename ValueType>
-[[nodiscard]] const ValueType* UnsafeAnyCast(const Any* operand)
-	/// The "unsafe" versions of AnyCast are not part of the
-	/// public interface and may be removed at any time. They are
-	/// required where we know what type is stored in the any and can't
-	/// use typeid() comparison, e.g., when our types may travel across
-	/// different shared libraries.
-{
-	return AnyCast<ValueType>(const_cast<Any*>(operand));
 }
 
 

@@ -45,6 +45,7 @@
 #include <compare>
 #include <algorithm>
 #include <concepts>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -609,6 +610,16 @@ template <typename E, typename F>
 	return false;
 }
 
+
+Var visitedValue;
+	/// The value that the visitor handlers without captures store.
+
+
+void visitString(const std::string& value)
+{
+	visitedValue = value;
+}
+
 }
 
 
@@ -639,7 +650,7 @@ public:
 		return typeid(ExtendedStruct);
 	}
 
-	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _extended);
 	}
@@ -684,7 +695,7 @@ public:
 		return typeid(ForeignNumber);
 	}
 
-	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}
@@ -6506,6 +6517,50 @@ void VarTest::testAppendJSON()
 }
 
 
+void VarTest::testVisitorAcceptsAnyInvocable()
+{
+	Visitor visitor;
+	assertTrue (visitor.addHandler<int>([](const int& value) { visitedValue = value; }));
+	assertTrue (visitor.addHandler<std::string>(visitString));
+	assertTrue (visitor.addHandler<double>(std::function<void(const double&)>([](const double& value) { visitedValue = value; })));
+	int calls = 0;
+	assertTrue (visitor.addHandler<Poco::Int64>([&calls, count = 0](Poco::Int64) mutable { calls = ++count; }));
+	assertTrue (!visitor.addHandler<int>([](const int&) { visitedValue = -1; }));
+
+	assertTrue (visitor.visit(Var(5)));
+	assertTrue (visitedValue == 5);
+	assertTrue (visitor.visit(Var("text")));
+	assertTrue (visitedValue == "text");
+	assertTrue (visitor.visit(Var(2.5)));
+	assertTrue (visitedValue == 2.5);
+	assertTrue (visitor.visit(Var(Poco::Int64(1))));
+	assertTrue (visitor.visit(Var(Poco::Int64(1))));
+	assertEqual (2, calls);
+	assertTrue (!visitor.visit(Var(Poco::Int8(1))));
+	assertTrue (!visitor.visit(Var()));
+}
+
+
+void VarTest::testLogicalOperatorsConvertToBool()
+{
+	assertTrue (Var(1) && Var("yes"));
+	assertTrue (!(Var(0.0) || Var("false")));
+	assertTrue (Var(true) || Var());
+	assertTrue (!(Var(false) && Var()));
+	assertTrue (throws<InvalidAccessException>([] { return Var() || Var(true); }));
+	assertTrue (throws<InvalidAccessException>([] { return Var() && true; }));
+	assertTrue (throws<InvalidAccessException>([] { return !Var(); }));
+	assertTrue (throws<InvalidAccessException>([] { return Var(false) || Var(); }));
+	assertTrue (throws<InvalidAccessException>([] { return Var(true) && Var(); }));
+
+	int evaluated = 0;
+	const auto right = [&evaluated] { ++evaluated; return Var(true); };
+	assertTrue (Var(true) || right());
+	assertTrue (!(Var(false) && right()));
+	assertEqual (0, evaluated);
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -6666,6 +6721,8 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testJSONOutputOfNonFiniteNumbers);
 	CppUnit_addTest(pSuite, VarTest, testJSONRoundTripOfNestedValues);
 	CppUnit_addTest(pSuite, VarTest, testAppendJSON);
+	CppUnit_addTest(pSuite, VarTest, testVisitorAcceptsAnyInvocable);
+	CppUnit_addTest(pSuite, VarTest, testLogicalOperatorsConvertToBool);
 
 	return pSuite;
 }

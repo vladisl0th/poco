@@ -212,7 +212,7 @@ public:
 		val = DateTimeFormatter::format(dt, "%Y/%m/%d");
 	}
 
-	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
+	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
 		return cloneHolder(pVarHolder, _val);
 	}

@@ -181,6 +181,8 @@ public:
 	void testJSONOutputOfNonFiniteNumbers();
 	void testJSONRoundTripOfNestedValues();
 	void testAppendJSON();
+	void testVisitorAcceptsAnyInvocable();
+	void testLogicalOperatorsConvertToBool();
 
 	void setUp();
 	void tearDown();

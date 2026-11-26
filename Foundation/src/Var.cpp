@@ -940,26 +940,6 @@ std::partial_ordering Var::operator <=> (const Var& other) const
 }
 
 
-bool Var::operator || (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<bool>() || other.convert<bool>();
-}
-
-
-bool Var::operator && (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<bool>() && other.convert<bool>();
-}
-
-
-void Var::empty()
-{
-	_placeholder.erase();
-}
-
-
 char& Var::at(std::size_t n)
 {
 	if (isString())

@@ -860,7 +860,6 @@ export namespace Poco {
 	using Poco::AnyCast;
 	using Poco::AnyHoldsNullPtr;
 	using Poco::RefAnyCast;
-	using Poco::UnsafeAnyCast;
 	using Poco::cat;
 	using Poco::cstrlen;
 	using Poco::decimalSeparator;

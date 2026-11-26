@@ -163,6 +163,10 @@ class Foundation_API Var
 	/// any other string not being false by the above criteria evaluates to true (e.g: "hi" -> true).
 	/// Numbers equal to 0 are false, everything else is true.
 	///
+	/// In a condition and as an operand of the logical operators '!', '&&' and '||', a Var converts
+	/// to bool as convert<bool>() does, and an empty Var throws an InvalidAccessException. '&&' and
+	/// '||' are the built-in operators, which evaluate the right operand only if it is needed.
+	///
 	/// The arithmetic operators ('+', '-', '*', '/', '%' and their compound assignments) and the
 	/// comparison operators follow one rule for every pair of operands. An operand of another type
 	/// than Var is treated as a Var holding it, so Var(2.5) == 2 is false; a string operand, such as
@@ -572,28 +576,6 @@ public:
 		return compareOperand(other);
 	}
 
-	template <typename T>
-	[[nodiscard]] bool operator || (const T& other) const
-		/// Logical OR operator
-	{
-		if (isEmpty()) return false;
-		return convert<bool>() || other;
-	}
-
-	[[nodiscard]] bool operator || (const Var& other) const;
-		/// Logical OR operator operator overload for Var
-
-	template <typename T>
-	[[nodiscard]] bool operator && (const T& other) const
-		/// Logical AND operator.
-	{
-		if (isEmpty()) return false;
-		return convert<bool>() && other;
-	}
-
-	[[nodiscard]] bool operator && (const Var& other) const;
-		/// Logical AND operator operator overload for Var.
-
 	[[nodiscard]] bool isArray() const;
 		/// Returns true if Var is an array.
 
@@ -661,11 +643,6 @@ public:
 		/// Returns the type name of the stored content.
 		/// If demangling is available and emangle is true,
 		/// the returnsed string will be demangled.
-
-	POCO_DEPRECATED("Use clear() instead")
-	void empty();
-		/// Empties Var.
-		/// Please use clear().
 
 	void clear();
 		/// Empties Var.
@@ -1287,15 +1264,6 @@ inline T& operator %= (T& left, const Var& right)
 
 
 } // namespace Poco::Dynamic
-
-
-namespace Poco {
-
-
-using DynamicAny POCO_DEPRECATED("Replace with Poco::Dynamic::Var") = Dynamic::Var;
-
-
-} // namespace Poco
 
 
 #endif // Foundation_Var_INCLUDED
