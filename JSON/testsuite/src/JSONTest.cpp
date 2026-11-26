@@ -23,7 +23,6 @@
 #include "Poco/Dynamic/Struct.h"
 #include "Poco/Exception.h"
 #include "Poco/DateTime.h"
-#include "Poco/DateTimeFormatter.h"
 #include <set>
 #include <iostream>
 #include <exception>
@@ -35,7 +34,6 @@ using namespace Poco::JSON;
 using namespace Poco::Dynamic;
 using Poco::DynamicStruct;
 using Poco::DateTime;
-using Poco::DateTimeFormatter;
 
 JSONTest::JSONTest(const std::string& name): CppUnit::TestCase("JSON")
 {
@@ -1434,10 +1432,10 @@ void JSONTest::testStringify()
 	assertTrue (os.str() == "\"abcdef\"");
 
 	os.str("");
-	DateTime dt;
+	DateTime dt(2024, 1, 2, 3, 4, 5, 678);
 	Var d = dt;
 	Stringifier::stringify(d, os);
-	assertTrue (os.str() == std::string("\"" + DateTimeFormatter::format(dt, Poco::DateTimeFormat::ISO8601_FORMAT) + "\""));
+	assertTrue (os.str() == "\"2024-01-02T03:04:05.678000Z\"");
 
 	std::string str1 = "\r";
 	std::string str2 = "\n";
@@ -3088,6 +3086,16 @@ void JSONTest::testVarExtractByTypeId()
 }
 
 
+void JSONTest::testArrayVarIsArray()
+{
+	Poco::JSON::Array::Ptr pArray = new Poco::JSON::Array;
+	assertTrue (Var(pArray).isArray());
+	assertTrue (Var(*pArray).isArray());
+	assertTrue (!Var(Object::Ptr(new Object)).isArray());
+	assertTrue (!Var(Object()).isArray());
+}
+
+
 CppUnit::Test* JSONTest::suite()
 {
 	CppUnit::TestSuite* pSuite = new CppUnit::TestSuite("JSONTest");
@@ -3151,6 +3159,7 @@ CppUnit::Test* JSONTest::suite()
 	CppUnit_addTest(pSuite, JSONTest, testCommentsInStrings);
 	CppUnit_addTest(pSuite, JSONTest, testVarMoveKeepsContent);
 	CppUnit_addTest(pSuite, JSONTest, testVarExtractByTypeId);
+	CppUnit_addTest(pSuite, JSONTest, testArrayVarIsArray);
 
 	return pSuite;
 }

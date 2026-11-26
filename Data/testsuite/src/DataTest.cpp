@@ -1340,6 +1340,16 @@ void DataTest::testSimpleRowFormatter()
 		<< spacer
 		<< std::setw(sz) << "4" << std::endl;
 	assertTrue (row1.valuesToString() == os.str());
+
+	// A boolean is aligned like a number, a string to the left.
+	Row row2;
+	row2.append("flag", true);
+	row2.append("name", std::string("x"));
+	os.str("");
+	os << std::right << std::setw(sz) << "true"
+		<< spacer
+		<< std::left << std::setw(sz) << "x" << std::endl;
+	assertTrue (row2.valuesToString() == os.str());
 }
 
 

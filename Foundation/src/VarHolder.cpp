@@ -16,6 +16,10 @@
 #include "Poco/Dynamic/Var.h"
 #include "Poco/Dynamic/Struct.h"
 #include "Poco/JSONString.h"
+#include "Poco/Exception.h"
+#include "Poco/Format.h"
+#include "Poco/Types.h"
+#include <typeinfo>
 
 
 namespace Poco::Dynamic {
@@ -46,6 +50,12 @@ namespace Impl {
 void escape(std::string& target, const std::string& source)
 {
 	target = toJSON(source);
+}
+
+
+void throwRangeException(const std::string& value, const std::type_info& from, const std::type_info& to)
+{
+	throw RangeException(Poco::format("%s value %s does not fit into %s", demangle(from.name()), value, demangle(to.name())));
 }
 
 

@@ -70,6 +70,10 @@ class Foundation_API Var
 	///
 	/// Precision loss, such as in conversion from floating-point types to integers or from double to float on platforms
 	/// where they differ in size (provided internal actual value fits in float min/max range), is allowed.
+	/// An integer converts to a floating-point type only if the result is exact; otherwise a RangeException is thrown.
+	///
+	/// A char converts as an unsigned byte (0 to 255) on every platform. A bool is not numeric: isInteger(),
+	/// isSigned() and isNumeric() are false for it, while it converts to the numbers 0 and 1.
 	///
 	/// String truncation is allowed -- it is possible to convert between string and character when string length is
 	/// greater than 1. An empty string gets converted to the char '\0', a non-empty string is truncated to the first character.
@@ -78,8 +82,7 @@ class Foundation_API Var
 	///
 	/// A string value "false" (not case sensitive), "0" or "" (empty string) can be converted to a boolean value false,
 	/// any other string not being false by the above criteria evaluates to true (e.g: "hi" -> true).
-	/// Integer 0 values are false, everything else is true.
-	/// Floating point values equal to the minimal FP representation on a given platform are false, everything else is true.
+	/// Numbers equal to 0 are false, everything else is true.
 	///
 	/// Arithmetic operations with POD types as well as between Var's are supported, subject to following
 	/// limitations:

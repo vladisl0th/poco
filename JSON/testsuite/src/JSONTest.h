@@ -96,6 +96,7 @@ public:
 	void testCommentsInStrings();
 	void testVarMoveKeepsContent();
 	void testVarExtractByTypeId();
+	void testArrayVarIsArray();
 
 	void setUp();
 	void tearDown();

@@ -25,7 +25,9 @@
 #include "Poco/DateTime.h"
 #include "Poco/LocalDateTime.h"
 #include "Poco/Timestamp.h"
+#include "Poco/Types.h"
 #include "Poco/UTFString.h"
+#include "Poco/UnicodeConverter.h"
 #include <map>
 #include <list>
 #include <deque>
@@ -38,6 +40,10 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <vector>
 
 
 using namespace Poco;
@@ -194,6 +200,250 @@ public:
 
 private:
 	int _extra = 42;
+};
+
+
+struct ExactInteger
+	/// An integer as sign and magnitude, which holds the limits of all integer types.
+{
+	bool negative = false;
+	Poco::UInt64 magnitude = 0;
+};
+
+
+template <typename T>
+[[nodiscard]] bool holdsExactly(const ExactInteger& value)
+	/// Returns true if T represents value exactly; char as an unsigned byte.
+{
+	if constexpr (std::is_same_v<T, char>)
+		return holdsExactly<unsigned char>(value);
+	else if constexpr (std::is_floating_point_v<T>)
+		return value.magnitude == 0 ||
+			static_cast<int>(std::bit_width(value.magnitude >> std::countr_zero(value.magnitude))) <= std::numeric_limits<T>::digits;
+	else if (value.negative)
+		return std::is_signed_v<T> && value.magnitude - 1 <= static_cast<Poco::UInt64>(std::numeric_limits<T>::max());
+	else
+		return value.magnitude <= static_cast<Poco::UInt64>(std::numeric_limits<T>::max());
+}
+
+
+template <typename T>
+[[nodiscard]] T valueOf(const ExactInteger& value)
+	/// Returns value as a T, which must hold it exactly.
+{
+	if constexpr (std::is_same_v<T, char>)
+		return static_cast<char>(static_cast<unsigned char>(value.magnitude));
+	else if constexpr (std::is_floating_point_v<T>)
+		return value.negative ? -static_cast<T>(value.magnitude) : static_cast<T>(value.magnitude);
+	else if (value.negative)
+		return static_cast<T>(-static_cast<T>(value.magnitude - 1) - 1);
+	else
+		return static_cast<T>(value.magnitude);
+}
+
+
+template <typename T>
+void addLimitsOf(std::vector<ExactInteger>& values)
+	/// Adds the lowest and the highest value of the integer type T and their neighbours.
+{
+	const Poco::UInt64 max = static_cast<Poco::UInt64>(std::numeric_limits<T>::max());
+	values.push_back({false, max});
+	values.push_back({false, max - 1});
+	if (max < std::numeric_limits<Poco::UInt64>::max()) values.push_back({false, max + 1});
+	if constexpr (std::is_signed_v<T>)
+	{
+		values.push_back({true, max + 1});
+		values.push_back({true, max});
+		values.push_back({true, max + 2});
+	}
+}
+
+
+[[nodiscard]] std::vector<ExactInteger> integerBoundaries()
+	/// The integers at which a conversion between arithmetic types can change from a value to a RangeException.
+{
+	std::vector<ExactInteger> values{{false, 0}, {false, 1}, {true, 1}, {false, 2}, {true, 2},
+		{false, (Poco::UInt64{1} << 24) + 1}, {false, (Poco::UInt64{1} << 53) + 1}, {true, (Poco::UInt64{1} << 53) + 1}};
+	addLimitsOf<signed char>(values);
+	addLimitsOf<unsigned char>(values);
+	addLimitsOf<short>(values);
+	addLimitsOf<unsigned short>(values);
+	addLimitsOf<int>(values);
+	addLimitsOf<unsigned>(values);
+	addLimitsOf<long>(values);
+	addLimitsOf<unsigned long>(values);
+	addLimitsOf<long long>(values);
+	addLimitsOf<unsigned long long>(values);
+	return values;
+}
+
+
+template <typename F, typename S>
+void addFloatingLimitsOf(std::vector<S>& values)
+	/// Adds the highest and lowest finite value of the floating-point type F,
+	/// and the next values of S beyond them, if S holds them.
+{
+	if constexpr (std::numeric_limits<F>::max_exponent <= std::numeric_limits<S>::max_exponent)
+	{
+		const S max = std::numeric_limits<F>::max();
+		values.push_back(max);
+		values.push_back(-max);
+		if (max < std::numeric_limits<S>::max())
+		{
+			values.push_back(std::nextafter(max, std::numeric_limits<S>::infinity()));
+			values.push_back(-std::nextafter(max, std::numeric_limits<S>::infinity()));
+		}
+	}
+}
+
+
+template <typename S>
+[[nodiscard]] std::vector<S> boundariesOf()
+	/// The values of S at which a conversion to another arithmetic type can
+	/// change from a value to a RangeException.
+{
+	std::vector<S> values;
+	if constexpr (std::is_same_v<S, bool>)
+	{
+		values = {false, true};
+	}
+	else
+	{
+		for (const auto& value: integerBoundaries())
+		{
+			if (holdsExactly<S>(value)) values.push_back(valueOf<S>(value));
+		}
+	}
+	if constexpr (std::is_floating_point_v<S>)
+	{
+		values.insert(values.end(), {S{0.5}, S{-0.5}, S{255.5}, S{-128.5},
+			std::numeric_limits<S>::denorm_min(), std::numeric_limits<S>::infinity(),
+			-std::numeric_limits<S>::infinity(), std::numeric_limits<S>::quiet_NaN()});
+		addFloatingLimitsOf<float>(values);
+		addFloatingLimitsOf<double>(values);
+		addFloatingLimitsOf<long double>(values);
+	}
+	return values;
+}
+
+
+template <typename T, typename S>
+[[nodiscard]] bool converts(S value)
+	/// Returns true if Var converts value to T, false if it throws a RangeException.
+	/// A number converts to bool. char takes the values of an unsigned byte. An
+	/// integer converts to an integer that holds it and to a floating-point type
+	/// that holds it exactly. A floating-point value converts to an integer if it
+	/// is at least the lowest value of the integer and less than its highest value
+	/// plus one, and to a floating-point type if it is not finite or within its range.
+{
+	using Target = std::conditional_t<std::is_same_v<T, char>, unsigned char, T>;
+	if constexpr (std::is_same_v<T, bool> || std::is_same_v<S, bool>)
+	{
+		return true;
+	}
+	else if constexpr (std::is_same_v<S, char>)
+	{
+		return converts<T>(static_cast<unsigned char>(value));
+	}
+	else if constexpr (std::is_integral_v<S>)
+	{
+		const bool negative = std::cmp_less(value, 0);
+		const Poco::UInt64 magnitude = negative ? Poco::UInt64{0} - static_cast<Poco::UInt64>(value) : static_cast<Poco::UInt64>(value);
+		return holdsExactly<Target>(ExactInteger{.negative = negative, .magnitude = magnitude});
+	}
+	else if constexpr (std::is_floating_point_v<Target>)
+	{
+		return !std::isfinite(value) || std::fabs(static_cast<long double>(value)) <= static_cast<long double>(std::numeric_limits<Target>::max());
+	}
+	else
+	{
+		const long double limit = std::ldexp(1.0L, std::numeric_limits<Target>::digits);
+		const long double lowest = std::is_signed_v<Target> ? -limit : 0.0L;
+		return static_cast<long double>(value) >= lowest && static_cast<long double>(value) < limit;
+	}
+}
+
+
+template <typename T, typename S>
+[[nodiscard]] T convertedValue(S value)
+	/// Returns value converted to T as Var converts it, for a value that converts.
+{
+	if constexpr (std::is_same_v<S, char>)
+		return convertedValue<T>(static_cast<unsigned char>(value));
+	else if constexpr (std::is_same_v<T, char>)
+		return static_cast<char>(static_cast<unsigned char>(value));
+	else
+		return static_cast<T>(value);
+}
+
+
+template <typename T, typename S>
+void checkConversionsTo(const std::vector<S>& values, std::vector<std::string>& errors)
+	/// Converts each value to T and adds a description of each result
+	/// that differs from converts() and convertedValue() to errors.
+{
+	for (const S value: values)
+	{
+		const std::string what = Poco::demangle<S>() + " " + std::to_string(value) + " to " + Poco::demangle<T>();
+		try
+		{
+			const T result = Var(value).convert<T>();
+			const T expected = convertedValue<T>(value);
+			bool same = (result == expected);
+			if constexpr (std::is_floating_point_v<T>)
+				same = same || (std::isnan(result) && std::isnan(expected));
+			if (!converts<T>(value)) errors.push_back(what + ": no RangeException");
+			else if (!same) errors.push_back(what + ": wrong value");
+		}
+		catch (const Poco::RangeException&)
+		{
+			if (converts<T>(value)) errors.push_back(what + ": RangeException");
+		}
+		catch (const Poco::Exception& exc)
+		{
+			errors.push_back(what + ": " + exc.displayText());
+		}
+	}
+}
+
+
+template <typename S>
+void checkConversionsFrom(std::vector<std::string>& errors)
+	/// Converts the boundary values of S to every type that Var converts numbers to.
+{
+	const std::vector<S> values = boundariesOf<S>();
+	checkConversionsTo<Poco::Int8>(values, errors);
+	checkConversionsTo<Poco::Int16>(values, errors);
+	checkConversionsTo<Poco::Int32>(values, errors);
+	checkConversionsTo<Poco::Int64>(values, errors);
+	checkConversionsTo<Poco::UInt8>(values, errors);
+	checkConversionsTo<Poco::UInt16>(values, errors);
+	checkConversionsTo<Poco::UInt32>(values, errors);
+	checkConversionsTo<Poco::UInt64>(values, errors);
+	checkConversionsTo<long>(values, errors);
+	checkConversionsTo<unsigned long>(values, errors);
+	checkConversionsTo<long long>(values, errors);
+	checkConversionsTo<unsigned long long>(values, errors);
+	checkConversionsTo<float>(values, errors);
+	checkConversionsTo<double>(values, errors);
+	checkConversionsTo<char>(values, errors);
+	checkConversionsTo<bool>(values, errors);
+}
+
+
+enum class Number: int
+{
+	MINUS_ONE = -1,
+	SMALL = 32,
+	BIG = 300,
+	INEXACT_IN_FLOAT = 16777217
+};
+
+
+enum class Letter: char
+{
+	A = 'A',
+	HIGH = '\xe9'
 };
 
 }
@@ -4503,6 +4753,328 @@ void VarTest::testDerivedHolderDoesNotInheritTypeId()
 }
 
 
+void VarTest::testLongConvertsAtItsWidth()
+{
+	if constexpr (sizeof(long) == sizeof(Poco::Int64))
+	{
+		const long big = std::numeric_limits<long>::max();
+		try { (void) Var(big).convert<Poco::Int32>(); fail("must throw"); }
+		catch (RangeException&) {}
+		long converted = 0;
+		Var(big).convert(converted);
+		assertTrue (converted == big);
+		assertTrue (Var(std::numeric_limits<Poco::Int64>::max()).convert<long>() == big);
+		unsigned long convertedUnsigned = 0;
+		Var(std::numeric_limits<Poco::UInt64>::max()).convert(convertedUnsigned);
+		assertTrue (convertedUnsigned == std::numeric_limits<unsigned long>::max());
+		assertTrue (Var(big).convert<Timestamp>() == Timestamp(std::numeric_limits<Poco::Int64>::max()));
+	}
+	else
+	{
+		try { (void) Var(Poco::Int64(5000000000LL)).convert<long>(); fail("must throw"); }
+		catch (RangeException&) {}
+		assertTrue (Var(Poco::Int64(-7)).convert<long>() == -7);
+	}
+	assertTrue (Var(1700000000000000LL).convert<Timestamp>() == Timestamp(1700000000000000LL));
+	assertTrue (Var(1700000000000000ULL).convert<DateTime>() == DateTime(Timestamp(1700000000000000LL)));
+}
+
+
+void VarTest::testIntegerToFloatingPointIsExact()
+{
+	try { (void) Var(Poco::Int32(16777217)).convert<float>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(Poco::Int64(9007199254740993LL)).convert<double>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(std::numeric_limits<Poco::Int64>::max()).convert<double>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(std::numeric_limits<Poco::UInt64>::max()).convert<float>(); fail("must throw"); }
+	catch (RangeException&) {}
+
+	assertTrue (Var(Poco::Int32(1 << 30)).convert<float>() == 1073741824.0f);
+	assertTrue (Var(Poco::Int64(1000000000000000000LL)).convert<double>() == 1e18);
+	assertTrue (Var(std::numeric_limits<Poco::Int64>::min()).convert<double>() == -9223372036854775808.0);
+	assertTrue (Var(Poco::UInt32(16777216)).convert<float>() == 16777216.0f);
+}
+
+
+void VarTest::testStringToTimeUsesZoneOffset()
+{
+	const Var str(std::string("2024-01-01T10:00:00+02:00"));
+	assertTrue (str.convert<Timestamp>() == DateTime(2024, 1, 1, 8).timestamp());
+	assertTrue (str.convert<DateTime>() == DateTime(2024, 1, 1, 8));
+	const LocalDateTime local = str.convert<LocalDateTime>();
+	assertEqual (7200, local.tzd());
+	assertEqual (10, local.hour());
+	assertTrue (local.utc() == DateTime(2024, 1, 1, 8));
+
+	const Var utf16(UnicodeConverter::to<UTF16String>(std::string("2024-01-01T10:00:00-01:30")));
+	assertTrue (utf16.convert<DateTime>() == DateTime(2024, 1, 1, 11, 30));
+	assertTrue (utf16.convert<Timestamp>() == DateTime(2024, 1, 1, 11, 30).timestamp());
+}
+
+
+void VarTest::testEmptyUTF16StringIsFalse()
+{
+	assertTrue (!Var(UTF16String()).convert<bool>());
+	assertTrue (!Var(UnicodeConverter::to<UTF16String>(std::string("false"))).convert<bool>());
+	assertTrue (Var(UnicodeConverter::to<UTF16String>(std::string("x"))).convert<bool>());
+}
+
+
+void VarTest::testEpochMicrosecondsOutsideDateTimeRange()
+{
+	const DateTime firstDateTime(0, 1, 1);
+	const DateTime lastDateTime(9999, 12, 31, 23, 59, 59, 999, 999);
+	const Poco::Int64 first = firstDateTime.timestamp().epochMicroseconds();
+	const Poco::Int64 last = lastDateTime.timestamp().epochMicroseconds();
+	assertTrue (Var(first).convert<DateTime>() == firstDateTime);
+	assertTrue (Var(last).convert<DateTime>() == lastDateTime);
+	// Windows cannot determine the local time zone of a time before 1970.
+	const DateTime laterDateTime(2000, 1, 1);
+	assertTrue (Var(laterDateTime.timestamp().epochMicroseconds()).convert<LocalDateTime>().utc() == laterDateTime);
+
+	for (const Poco::Int64 outside: {first - 1, last + 1, Poco::Int64(400000000000000000LL),
+		std::numeric_limits<Poco::Int64>::max(), std::numeric_limits<Poco::Int64>::min()})
+	{
+		try { (void) Var(outside).convert<DateTime>(); fail("must throw"); }
+		catch (RangeException&) {}
+		try { (void) Var(outside).convert<LocalDateTime>(); fail("must throw"); }
+		catch (RangeException&) {}
+	}
+
+	assertTrue (Var(std::numeric_limits<Poco::Int64>::max()).convert<Timestamp>() == Timestamp(std::numeric_limits<Poco::Int64>::max()));
+	try { (void) Var(std::numeric_limits<Poco::UInt64>::max()).convert<Timestamp>(); fail("must throw"); }
+	catch (RangeException&) {}
+}
+
+
+void VarTest::testNegativeEpochToUnsigned()
+{
+	try { (void) Var(Timestamp(-1)).convert<Poco::UInt64>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(DateTime(1969, 12, 31)).convert<Poco::UInt64>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(LocalDateTime(0, DateTime(1969, 12, 31))).convert<unsigned long long>(); fail("must throw"); }
+	catch (RangeException&) {}
+
+	assertTrue (Var(Timestamp(-1)).convert<Poco::Int64>() == -1);
+	assertTrue (Var(Timestamp(5)).convert<Poco::UInt64>() == 5);
+}
+
+
+void VarTest::testIsArrayOnlyForContainers()
+{
+	assertTrue (!Var(1.0L).isArray());
+	assertTrue (!Var(Number::SMALL).isArray());
+	assertTrue (!Var(Dummy(1)).isArray());
+	assertTrue (!Var(Poco::UUID()).isArray());
+	assertTrue (Var(std::vector<Var>()).isArray());
+	assertTrue (Var(std::list<Var>()).isArray());
+	assertTrue (Var(std::deque<Var>()).isArray());
+}
+
+
+void VarTest::testCharConvertsAsUnsignedByte()
+{
+	const Var high('\xff');
+	assertTrue (high.convert<Poco::Int16>() == 255);
+	assertTrue (high.convert<Poco::Int64>() == 255);
+	assertTrue (high.convert<long long>() == 255);
+	assertTrue (high.convert<unsigned long long>() == 255);
+	assertTrue (high.convert<float>() == 255.0f);
+	assertTrue (high.convert<double>() == 255.0);
+	assertTrue (high.isInteger());
+	assertTrue (!high.isSigned());
+	assertTrue (high.isNumeric());
+	try { (void) high.convert<Poco::Int8>(); fail("must throw"); }
+	catch (RangeException&) {}
+
+	assertTrue (Var(255).convert<char>() == '\xff');
+	assertTrue (Var(Poco::UInt8(200)).convert<char>() == '\xc8');
+	assertTrue (Var(255.5).convert<char>() == '\xff');
+	try { (void) Var(Poco::Int8(-1)).convert<char>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(Poco::Int16(-1)).convert<char>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(256).convert<char>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) Var(-0.5).convert<char>(); fail("must throw"); }
+	catch (RangeException&) {}
+}
+
+
+void VarTest::testNumbersConvertToUTF16String()
+{
+	const UTF16String expected = UnicodeConverter::to<UTF16String>(std::string("42"));
+	assertTrue (Var(42).convert<UTF16String>() == expected);
+	assertTrue (Var(Poco::UInt8(42)).convert<UTF16String>() == expected);
+	assertTrue (Var(Poco::Int64(42)).convert<UTF16String>() == expected);
+	assertTrue (Var(Poco::UInt64(42)).convert<UTF16String>() == expected);
+	assertTrue (Var(42L).convert<UTF16String>() == expected);
+	assertTrue (Var(42.0).convert<UTF16String>() == expected);
+	assertTrue (Var(1.5f).convert<UTF16String>() == UnicodeConverter::to<UTF16String>(std::string("1.5")));
+	assertTrue (Var(Number::SMALL).convert<UTF16String>() == UnicodeConverter::to<UTF16String>(std::string("32")));
+}
+
+
+void VarTest::testUUIDConvertsToUUID()
+{
+	const Poco::UUID uuid("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+	Poco::UUID converted;
+	Var(uuid).convert(converted);
+	assertTrue (converted == uuid);
+}
+
+
+void VarTest::testTimeValuesKeepFractionalSeconds()
+{
+	assertTrue (Var(std::string("2024-01-01T10:00:00.750Z")).convert<Timestamp>() == DateTime(2024, 1, 1, 10, 0, 0, 750).timestamp());
+	assertTrue (Var(std::string("2024-01-01T10:00:00.000250+01:00")).convert<DateTime>() == DateTime(2024, 1, 1, 9, 0, 0, 0, 250));
+
+	assertEqual (std::string("1970-01-01T00:00:01.500000Z"), Var(Timestamp(1500000)).convert<std::string>());
+	assertEqual (std::string("1970-01-01T00:00:01Z"), Var(Timestamp(1000000)).convert<std::string>());
+	assertEqual (std::string("1969-12-31T23:59:59.999999Z"), Var(Timestamp(-1)).convert<std::string>());
+	assertEqual (std::string("2024-01-02T03:04:05.000006Z"), Var(DateTime(2024, 1, 2, 3, 4, 5, 0, 6)).convert<std::string>());
+	assertEqual (std::string("2024-01-02T03:04:05Z"), Var(DateTime(2024, 1, 2, 3, 4, 5)).convert<std::string>());
+
+	const LocalDateTime local(3600, 2024, 1, 2, 3, 4, 5, 678, 0);
+	const std::string localText = Var(local).convert<std::string>();
+	assertEqual (std::string("2024-01-02T03:04:05.678000+01:00"), localText);
+	const LocalDateTime parsed = Var(localText).convert<LocalDateTime>();
+	assertTrue (parsed == local);
+	assertEqual (3600, parsed.tzd());
+}
+
+
+void VarTest::testBoolIsNotNumeric()
+{
+	const Var flag(true);
+	assertTrue (flag.isBoolean());
+	assertTrue (!flag.isInteger());
+	assertTrue (!flag.isSigned());
+	assertTrue (!flag.isNumeric());
+
+	assertTrue (flag.convert<int>() == 1);
+	assertTrue (Var(false).convert<double>() == 0.0);
+	assertTrue (Var(2).convert<bool>());
+	assertTrue (!Var(0.0).convert<bool>());
+	assertTrue (Var(-0.5).convert<bool>());
+}
+
+
+void VarTest::testStringToNumberIsConsistent()
+{
+	const Var separated(std::string("1,5"));
+	assertTrue (separated.convert<Poco::Int8>() == 15);
+	assertTrue (separated.convert<Poco::Int64>() == 15);
+	assertTrue (separated.convert<Poco::UInt8>() == 15);
+	assertTrue (separated.convert<Poco::UInt64>() == 15);
+	assertTrue (separated.convert<long>() == 15);
+	assertTrue (separated.convert<unsigned long>() == 15);
+	assertTrue (separated.convert<float>() == 15.0f);
+	assertTrue (separated.convert<double>() == 15.0);
+	assertTrue (Var(UnicodeConverter::to<UTF16String>(std::string("1,5"))).convert<Poco::Int64>() == 15);
+
+	const Var big(std::string("5000000000"));
+	assertTrue (big.convert<Poco::Int64>() == 5000000000LL);
+	assertTrue (big.convert<Poco::UInt64>() == 5000000000ULL);
+	assertTrue (big.convert<double>() == 5e9);
+	if constexpr (sizeof(long) == sizeof(Poco::Int64))
+	{
+		assertTrue (Poco::Int64(big.convert<long>()) == 5000000000LL);
+		assertTrue (Poco::UInt64(big.convert<unsigned long>()) == 5000000000ULL);
+	}
+	try { (void) Var(std::string("300")).convert<Poco::Int8>(); fail("must throw"); }
+	catch (RangeException&) {}
+
+	// NumberParser skips leading but not trailing white space in integers, and both in floating-point numbers.
+	assertTrue (Var(std::string(" 7")).convert<Poco::Int64>() == 7);
+	assertTrue (Var(std::string("7 ")).convert<double>() == 7.0);
+	try { (void) Var(std::string("7 ")).convert<Poco::Int64>(); fail("must throw"); }
+	catch (SyntaxException&) {}
+}
+
+
+void VarTest::testInfinityConvertsToFloat()
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	assertTrue (Var(inf).convert<float>() == std::numeric_limits<float>::infinity());
+	assertTrue (Var(-inf).convert<float>() == -std::numeric_limits<float>::infinity());
+	assertTrue (std::isnan(Var(std::numeric_limits<double>::quiet_NaN()).convert<float>()));
+	assertTrue (Var(std::numeric_limits<long double>::infinity()).convert<double>() == inf);
+	try { (void) Var(std::numeric_limits<double>::max()).convert<float>(); fail("must throw"); }
+	catch (RangeException&) {}
+}
+
+
+void VarTest::testEnumConvertsAsUnderlyingType()
+{
+	const Var big(Number::BIG);
+	try { (void) big.convert<char>(); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) big.convert<Poco::Int8>(); fail("must throw"); }
+	catch (RangeException&) {}
+	assertTrue (big.convert<Poco::Int16>() == 300);
+	assertTrue (big.convert<float>() == 300.0f);
+	assertTrue (big.convert<double>() == 300.0);
+	assertTrue (big.isInteger());
+	assertTrue (big.isSigned());
+
+	try { (void) Var(Number::INEXACT_IN_FLOAT).convert<float>(); fail("must throw"); }
+	catch (RangeException&) {}
+	assertTrue (Var(Number::INEXACT_IN_FLOAT).convert<double>() == 16777217.0);
+
+	const Var letter(Letter::HIGH);
+	assertTrue (letter.convert<Poco::Int32>() == 0xe9);
+	assertTrue (letter.convert<std::string>() == "233");
+	assertTrue (!letter.isSigned());
+	assertTrue (Var(Letter::A).convert<char>() == 'A');
+	assertTrue (Var(Number::MINUS_ONE).convert<std::string>() == "-1");
+}
+
+
+void VarTest::testLongDouble()
+{
+	const Var value(1.5L);
+	assertTrue (value.isNumeric());
+	assertTrue (value.isSigned());
+	assertTrue (!value.isInteger());
+	assertTrue (value.extract<long double>() == 1.5L);
+	assertTrue (value.convert<double>() == 1.5);
+	assertTrue (value.convert<Poco::Int32>() == 1);
+	assertEqual (std::string("1.5"), value.convert<std::string>());
+	if constexpr (std::numeric_limits<long double>::max_exponent > std::numeric_limits<double>::max_exponent)
+	{
+		try { (void) Var(std::numeric_limits<long double>::max()).convert<double>(); fail("must throw"); }
+		catch (RangeException&) {}
+	}
+}
+
+
+void VarTest::testNumericConversionBoundaries()
+{
+	std::vector<std::string> errors;
+	checkConversionsFrom<signed char>(errors);
+	checkConversionsFrom<unsigned char>(errors);
+	checkConversionsFrom<short>(errors);
+	checkConversionsFrom<unsigned short>(errors);
+	checkConversionsFrom<int>(errors);
+	checkConversionsFrom<unsigned>(errors);
+	checkConversionsFrom<long>(errors);
+	checkConversionsFrom<unsigned long>(errors);
+	checkConversionsFrom<long long>(errors);
+	checkConversionsFrom<unsigned long long>(errors);
+	checkConversionsFrom<float>(errors);
+	checkConversionsFrom<double>(errors);
+	checkConversionsFrom<long double>(errors);
+	checkConversionsFrom<char>(errors);
+	checkConversionsFrom<bool>(errors);
+	if (!errors.empty())
+		failmsg(std::to_string(errors.size()) + " conversions differ, the first: " + errors.front());
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -4604,6 +5176,23 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testPlaceholderTypeId);
 	CppUnit_addTest(pSuite, VarTest, testTypeIdsAreDistinct);
 	CppUnit_addTest(pSuite, VarTest, testDerivedHolderDoesNotInheritTypeId);
+	CppUnit_addTest(pSuite, VarTest, testLongConvertsAtItsWidth);
+	CppUnit_addTest(pSuite, VarTest, testIntegerToFloatingPointIsExact);
+	CppUnit_addTest(pSuite, VarTest, testStringToTimeUsesZoneOffset);
+	CppUnit_addTest(pSuite, VarTest, testEmptyUTF16StringIsFalse);
+	CppUnit_addTest(pSuite, VarTest, testEpochMicrosecondsOutsideDateTimeRange);
+	CppUnit_addTest(pSuite, VarTest, testNegativeEpochToUnsigned);
+	CppUnit_addTest(pSuite, VarTest, testIsArrayOnlyForContainers);
+	CppUnit_addTest(pSuite, VarTest, testCharConvertsAsUnsignedByte);
+	CppUnit_addTest(pSuite, VarTest, testNumbersConvertToUTF16String);
+	CppUnit_addTest(pSuite, VarTest, testUUIDConvertsToUUID);
+	CppUnit_addTest(pSuite, VarTest, testTimeValuesKeepFractionalSeconds);
+	CppUnit_addTest(pSuite, VarTest, testBoolIsNotNumeric);
+	CppUnit_addTest(pSuite, VarTest, testStringToNumberIsConsistent);
+	CppUnit_addTest(pSuite, VarTest, testInfinityConvertsToFloat);
+	CppUnit_addTest(pSuite, VarTest, testEnumConvertsAsUnderlyingType);
+	CppUnit_addTest(pSuite, VarTest, testLongDouble);
+	CppUnit_addTest(pSuite, VarTest, testNumericConversionBoundaries);
 
 	return pSuite;
 }

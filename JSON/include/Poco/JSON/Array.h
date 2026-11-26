@@ -476,6 +476,11 @@ public:
 		return _val;
 	}
 
+	[[nodiscard]] bool isArray() const override
+	{
+		return true;
+	}
+
 	bool isInteger() const override
 	{
 		return false;
@@ -619,6 +624,11 @@ public:
 	const JSON::Array& value() const
 	{
 		return _val;
+	}
+
+	[[nodiscard]] bool isArray() const override
+	{
+		return true;
 	}
 
 	bool isInteger() const override

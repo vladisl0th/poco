@@ -122,6 +122,23 @@ public:
 	void testPlaceholderTypeId();
 	void testTypeIdsAreDistinct();
 	void testDerivedHolderDoesNotInheritTypeId();
+	void testLongConvertsAtItsWidth();
+	void testIntegerToFloatingPointIsExact();
+	void testStringToTimeUsesZoneOffset();
+	void testEmptyUTF16StringIsFalse();
+	void testEpochMicrosecondsOutsideDateTimeRange();
+	void testNegativeEpochToUnsigned();
+	void testIsArrayOnlyForContainers();
+	void testCharConvertsAsUnsignedByte();
+	void testNumbersConvertToUTF16String();
+	void testUUIDConvertsToUUID();
+	void testTimeValuesKeepFractionalSeconds();
+	void testBoolIsNotNumeric();
+	void testStringToNumberIsConsistent();
+	void testInfinityConvertsToFloat();
+	void testEnumConvertsAsUnderlyingType();
+	void testLongDouble();
+	void testNumericConversionBoundaries();
 
 	void setUp();
 	void tearDown();
