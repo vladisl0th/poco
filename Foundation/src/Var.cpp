@@ -20,10 +20,13 @@
 #include "Poco/Exception.h"
 #include "Poco/Format.h"
 #include "Poco/LocalDateTime.h"
+#include "Poco/NumberParser.h"
 #include "Poco/NumericString.h"
 #include "Poco/Placeholder.h"
 #include "Poco/Timestamp.h"
 #include "Poco/Types.h"
+#include "Poco/UnicodeConverter.h"
+#include "Poco/UTFString.h"
 #include "Poco/ValueTypeId.h"
 #include <algorithm>
 #include <array>
@@ -34,6 +37,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 #include <utility>
@@ -455,12 +459,322 @@ template <typename F, typename I>
 }
 
 
+class JSONParser
+	/// The parser of Var::parse(): a recursive-descent parser of
+	/// JSON texts (RFC 8259) that builds the value while it reads.
+{
+public:
+	JSONParser() = delete;
+	explicit JSONParser(std::string_view json);
+	JSONParser(const JSONParser&) = delete;
+	JSONParser(JSONParser&&) = delete;
+	~JSONParser() = default;
+
+	JSONParser& operator = (const JSONParser&) = delete;
+	JSONParser& operator = (JSONParser&&) = delete;
+
+	[[nodiscard]] Var parse();
+		/// Returns the value of the whole text.
+
+private:
+	static constexpr std::size_t MAX_DEPTH = 128;
+		/// The deepest nesting of objects and arrays, which bounds the recursion.
+	static constexpr unsigned char FIRST_UNESCAPED = 0x20;
+		/// Characters below it must be escaped in a string.
+	static constexpr std::size_t HEX_DIGITS = 4;
+		/// The number of hexadecimal digits of a \u escape sequence.
+	static constexpr UTF16Char FIRST_HIGH_SURROGATE = 0xD800;
+	static constexpr UTF16Char FIRST_LOW_SURROGATE = 0xDC00;
+	static constexpr UTF16Char END_OF_LOW_SURROGATES = 0xE000;
+
+	[[nodiscard]] Var parseValue(std::size_t depth);
+	[[nodiscard]] Var parseObject(std::size_t depth);
+	[[nodiscard]] Var parseArray(std::size_t depth);
+	[[nodiscard]] std::string parseString();
+	void parseEscape(std::string& result);
+	void parseUnicodeEscape(std::string& result);
+	[[nodiscard]] UTF16Char parseCodeUnit();
+	[[nodiscard]] Var parseNumber();
+	void parseLiteral(std::string_view literal);
+	void skipWhiteSpace();
+	[[nodiscard]] bool skipDigits();
+	bool consume(char ch);
+	void expect(char ch, const char* what);
+	[[noreturn]] void fail(const char* what) const;
+
+	std::string_view _json;
+	std::size_t _pos = 0;
+};
+
+
+JSONParser::JSONParser(std::string_view json):
+	_json(json)
+{
+}
+
+
+Var JSONParser::parse()
+{
+	Var value = parseValue(0);
+	skipWhiteSpace();
+	if (_pos != _json.size()) fail("text follows the value");
+	return value;
+}
+
+
+Var JSONParser::parseValue(std::size_t depth)
+{
+	skipWhiteSpace();
+	if (_pos == _json.size()) fail("a value is missing");
+	switch (_json[_pos])
+	{
+	case '{':
+		return parseObject(depth + 1);
+	case '[':
+		return parseArray(depth + 1);
+	case '"':
+		return parseString();
+	case 't':
+		parseLiteral("true");
+		return true;
+	case 'f':
+		parseLiteral("false");
+		return false;
+	case 'n':
+		parseLiteral("null");
+		return Var();
+	default:
+		return parseNumber();
+	}
+}
+
+
+Var JSONParser::parseObject(std::size_t depth)
+{
+	if (depth > MAX_DEPTH) fail("objects and arrays are nested too deeply");
+	++_pos;
+	DynamicStruct object;
+	skipWhiteSpace();
+	if (consume('}')) return object;
+	do
+	{
+		skipWhiteSpace();
+		if (_pos == _json.size() || _json[_pos] != '"') fail("a member name is missing");
+		std::string name = parseString();
+		skipWhiteSpace();
+		expect(':', "':' is missing after a member name");
+		object.insert(std::move(name), parseValue(depth));
+		skipWhiteSpace();
+	}
+	while (consume(','));
+	expect('}', "',' or '}' is missing");
+	return object;
+}
+
+
+Var JSONParser::parseArray(std::size_t depth)
+{
+	if (depth > MAX_DEPTH) fail("objects and arrays are nested too deeply");
+	++_pos;
+	std::vector<Var> array;
+	skipWhiteSpace();
+	if (consume(']')) return array;
+	do
+	{
+		array.push_back(parseValue(depth));
+		skipWhiteSpace();
+	}
+	while (consume(','));
+	expect(']', "',' or ']' is missing");
+	return array;
+}
+
+
+std::string JSONParser::parseString()
+{
+	++_pos;
+	std::string result;
+	while (true)
+	{
+		const std::size_t start = _pos;
+		while (_pos < _json.size() && _json[_pos] != '"' && _json[_pos] != '\\' &&
+			static_cast<unsigned char>(_json[_pos]) >= FIRST_UNESCAPED)
+		{
+			++_pos;
+		}
+		result.append(_json.substr(start, _pos - start));
+		if (_pos == _json.size()) fail("a string is not terminated");
+		const char ch = _json[_pos++];
+		if (ch == '"') return result;
+		if (ch != '\\') fail("a control character in a string is not escaped");
+		parseEscape(result);
+	}
+}
+
+
+void JSONParser::parseEscape(std::string& result)
+{
+	if (_pos == _json.size()) fail("a string is not terminated");
+	switch (_json[_pos++])
+	{
+	case '"':
+		result += '"';
+		break;
+	case '\\':
+		result += '\\';
+		break;
+	case '/':
+		result += '/';
+		break;
+	case 'b':
+		result += '\b';
+		break;
+	case 'f':
+		result += '\f';
+		break;
+	case 'n':
+		result += '\n';
+		break;
+	case 'r':
+		result += '\r';
+		break;
+	case 't':
+		result += '\t';
+		break;
+	case 'u':
+		parseUnicodeEscape(result);
+		break;
+	default:
+		fail("an escape sequence is not valid");
+	}
+}
+
+
+void JSONParser::parseUnicodeEscape(std::string& result)
+{
+	std::array<UTF16Char, 2> units{parseCodeUnit(), 0};
+	std::size_t count = 1;
+	if (units[0] >= FIRST_HIGH_SURROGATE && units[0] < FIRST_LOW_SURROGATE)
+	{
+		if (!_json.substr(_pos).starts_with("\\u")) fail("a high surrogate is not followed by a low surrogate");
+		_pos += 2;
+		units[1] = parseCodeUnit();
+		if (units[1] < FIRST_LOW_SURROGATE || units[1] >= END_OF_LOW_SURROGATES) fail("a high surrogate is not followed by a low surrogate");
+		count = 2;
+	}
+	else if (units[0] >= FIRST_LOW_SURROGATE && units[0] < END_OF_LOW_SURROGATES)
+	{
+		fail("a low surrogate does not follow a high surrogate");
+	}
+	std::string utf8;
+	UnicodeConverter::convert(units.data(), count, utf8);
+	result.append(utf8);
+}
+
+
+UTF16Char JSONParser::parseCodeUnit()
+{
+	const std::string_view digits = _json.substr(_pos, HEX_DIGITS);
+	unsigned value = 0;
+	if (digits.size() != HEX_DIGITS || !std::ranges::all_of(digits, &Ascii::isHexDigit) ||
+		!Poco::strToInt(digits.data(), digits.data() + digits.size(), value, NumberParser::NUM_BASE_HEX, 0))
+	{
+		fail("a \\u escape sequence needs four hexadecimal digits");
+	}
+	_pos += HEX_DIGITS;
+	return static_cast<UTF16Char>(value);
+}
+
+
+Var JSONParser::parseNumber()
+{
+	const std::size_t start = _pos;
+	consume('-');
+	if (!consume('0') && !skipDigits()) fail("a value is not valid");
+	bool isInteger = true;
+	if (consume('.'))
+	{
+		isInteger = false;
+		if (!skipDigits()) fail("a digit is missing after the decimal point");
+	}
+	if (consume('e') || consume('E'))
+	{
+		isInteger = false;
+		if (!consume('+')) consume('-');
+		if (!skipDigits()) fail("a digit is missing in the exponent");
+	}
+	const std::string_view number = _json.substr(start, _pos - start);
+	if (isInteger)
+	{
+		const char* pBegin = number.data();
+		const char* pEnd = number.data() + number.size();
+		Int64 signedValue = 0;
+		if (Poco::strToInt(pBegin, pEnd, signedValue, NumberParser::NUM_BASE_DEC, 0)) return signedValue;
+		UInt64 unsignedValue = 0;
+		if (Poco::strToInt(pBegin, pEnd, unsignedValue, NumberParser::NUM_BASE_DEC, 0)) return unsignedValue;
+	}
+	return NumberParser::parseFloat(std::string(number));
+}
+
+
+void JSONParser::parseLiteral(std::string_view literal)
+{
+	if (!_json.substr(_pos).starts_with(literal)) fail("a value is not valid");
+	_pos += literal.size();
+}
+
+
+void JSONParser::skipWhiteSpace()
+{
+	while (_pos < _json.size() &&
+		(_json[_pos] == ' ' || _json[_pos] == '\t' || _json[_pos] == '\n' || _json[_pos] == '\r'))
+	{
+		++_pos;
+	}
+}
+
+
+bool JSONParser::skipDigits()
+{
+	const std::size_t start = _pos;
+	while (_pos < _json.size() && Ascii::isDigit(_json[_pos])) ++_pos;
+	return _pos != start;
+}
+
+
+bool JSONParser::consume(char ch)
+{
+	if (_pos == _json.size() || _json[_pos] != ch) return false;
+	++_pos;
+	return true;
+}
+
+
+void JSONParser::expect(char ch, const char* what)
+{
+	if (!consume(ch)) fail(what);
+}
+
+
+void JSONParser::fail(const char* what) const
+{
+	throw SyntaxException(Poco::format("Not a JSON text: %s at position %z", std::string(what), _pos));
+}
+
+
 } // namespace
 
 
 Var::Var(const char* pVal)
 {
-	construct(std::string(pVal));
+	if (pVal == nullptr) throw InvalidArgumentException("Can not create a Var from a null pointer.");
+	moveIn(std::string(pVal));
+}
+
+
+Var::Var(std::string_view val)
+{
+	moveIn(std::string(val));
 }
 
 
@@ -676,247 +990,20 @@ std::string Var::toString() const
 }
 
 
-Var Var::parse(const std::string& val)
+Var Var::parse(std::string_view json)
 {
-	std::string::size_type t = 0;
-	return parse(val, t, 0);
-}
-
-
-Var Var::parse(const std::string& val, std::string::size_type& pos, std::size_t depth)
-{
-	// { -> an Object==DynamicStruct
-	// [ -> an array
-	// '/" -> a string (strip '/")
-	// other: also treat as string
-	skipWhiteSpace(val, pos);
-	if (pos < val.size())
-	{
-		switch (val[pos])
-		{
-		case '{':
-			return parseObject(val, pos, depth + 1);
-		case '[':
-			return parseArray(val, pos, depth + 1);
-		case '"':
-			return parseJSONString(val, pos);
-		default:
-			{
-				std::string str = parseString(val, pos);
-				if (str == "false")
-					return false;
-				else if (str == "true")
-					return true;
-				else if (str == "null")
-					return Var();
-
-				bool isNumber = false;
-				bool isSigned = false;
-				int separators = 0;
-				int frac = 0;
-				int index = 0;
-				size_t size = str.size();
-				for (size_t i = 0; i < size ; ++i)
-				{
-					int ch = str[i];
-					if ((ch == '-' || ch == '+') && index == 0)
-					{
-						if (ch == '-')
-							isSigned = true;
-					}
-					else if (Ascii::isDigit(ch))
-					{
-						isNumber |= true;
-					}
-					else if (ch == '.' || ch == ',')
-					{
-						frac = ch;
-						++separators;
-						if (separators > 1)
-							return str;
-					}
-					else
-						return str;
-
-					++index;
-				}
-
-				if (frac && isNumber)
-				{
-					const double number = NumberParser::parseFloat(str, frac);
-					return Var(number);
-				}
-				else if (frac == 0 && isNumber && isSigned)
-				{
-					const Poco::Int64 number = NumberParser::parse64(str);
-					return number;
-				}
-				else if (frac == 0 && isNumber && !isSigned)
-				{
-					const Poco::UInt64 number = NumberParser::parseUnsigned64(str);
-					return number;
-				}
-
-				return str;
-			}
-		}
-	}
-	std::string empty;
-	return empty;
-}
-
-
-Var Var::parseObject(const std::string& val, std::string::size_type& pos, std::size_t depth)
-{
-	poco_assert_dbg (pos < val.size() && val[pos] == '{');
-	if (depth > MAX_PARSE_DEPTH)
-		throw DataFormatException("Objects and arrays nested too deeply");
-	++pos;
-	skipWhiteSpace(val, pos);
-	DynamicStruct aStruct;
-	while (val[pos] != '}' && pos < val.size())
-	{
-		std::string key = parseString(val, pos);
-		skipWhiteSpace(val, pos);
-		if (val[pos] != ':')
-			throw DataFormatException("Incorrect object, must contain: key : value pairs");
-		++pos; // skip past :
-		aStruct.insert(std::move(key), parse(val, pos, depth));
-		skipWhiteSpace(val, pos);
-		if (val[pos] == ',')
-		{
-			++pos;
-			skipWhiteSpace(val, pos);
-		}
-		else if (pos < val.size() && val[pos] != '}')
-			throw DataFormatException("Incorrect object, expected ',' or '}'");
-	}
-	if (val[pos] != '}')
-		throw DataFormatException("Unterminated object");
-	++pos;
-	return aStruct;
-}
-
-
-Var Var::parseArray(const std::string& val, std::string::size_type& pos, std::size_t depth)
-{
-	poco_assert_dbg (pos < val.size() && val[pos] == '[');
-	if (depth > MAX_PARSE_DEPTH)
-		throw DataFormatException("Objects and arrays nested too deeply");
-	++pos;
-	skipWhiteSpace(val, pos);
-	std::vector<Var> result;
-	while (val[pos] != ']' && pos < val.size())
-	{
-		result.push_back(parse(val, pos, depth));
-		skipWhiteSpace(val, pos);
-		if (val[pos] == ',')
-		{
-			++pos;
-			skipWhiteSpace(val, pos);
-		}
-		else if (pos < val.size() && val[pos] != ']')
-			throw DataFormatException("Incorrect array, expected ',' or ']'");
-	}
-	if (val[pos] != ']')
-		throw DataFormatException("Unterminated array");
-	++pos;
-	return result;
-}
-
-
-std::string Var::parseString(const std::string& val, std::string::size_type& pos)
-{
-	poco_assert_dbg (pos < val.size());
-	if (val[pos] == '"')
-	{
-		return parseJSONString(val, pos);
-	}
-	else
-	{
-		std::string result;
-		while (pos < val.size()
-			&& !Poco::Ascii::isSpace(val[pos])
-			&& val[pos] != ','
-			&& val[pos] != ']'
-			&& val[pos] != '}')
-		{
-			result += val[pos++];
-		}
-		return result;
-	}
-}
-
-
-std::string Var::parseJSONString(const std::string& val, std::string::size_type& pos)
-{
-	poco_assert_dbg (pos < val.size() && val[pos] == '"');
-	++pos;
-	std::string result;
-	bool done = false;
-	while (pos < val.size() && !done)
-	{
-		switch (val[pos])
-		{
-		case '"':
-			done = true;
-			++pos;
-			break;
-		case '\\':
-			if (pos < val.size() - 1)
-			{
-				++pos;
-				switch (val[pos])
-				{
-				case 'b':
-					result += '\b';
-					break;
-				case 'f':
-					result += '\f';
-					break;
-				case 'n':
-					result += '\n';
-					break;
-				case 'r':
-					result += '\r';
-					break;
-				case 't':
-					result += '\t';
-					break;
-				default:
-					result += val[pos];
-					break;
-				}
-			}
-			else
-			{
-				result += val[pos];
-			}
-			++pos;
-			break;
-		default:
-			result += val[pos++];
-			break;
-		}
-	}
-	if (!done) throw Poco::DataFormatException("unterminated JSON string");
-	return result;
-}
-
-
-void Var::skipWhiteSpace(const std::string& val, std::string::size_type& pos)
-{
-	while (pos < val.size() && Poco::Ascii::isSpace(val[pos]))
-		++pos;
+	JSONParser parser(json);
+	return parser.parse();
 }
 
 
 std::string Var::toString(const Var& any)
 {
-	std::string res;
-	Impl::appendJSONValue(res, any);
-	return res;
+	std::string json;
+	any.appendJSON(json);
+	return json;
 }
+
 
 } // namespace Poco::Dynamic
 

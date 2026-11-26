@@ -35,6 +35,33 @@
 namespace Poco::Dynamic {
 
 
+namespace Impl {
+
+
+template <typename S, typename I = typename S::ConstIterator>
+void structToJSON(const S& data, std::string& val, bool wrap = true)
+	/// Appends data to val as a JSON object (see structToString()).
+{
+	val.append("{ ");
+	I it = data.begin();
+	I itEnd = data.end();
+	if (!data.empty())
+	{
+		appendJSONMember(val, it->first, it->second, wrap);
+		++it;
+	}
+	for (; it != itEnd; ++it)
+	{
+		val.append(", ");
+		appendJSONMember(val, it->first, it->second, wrap);
+	}
+	val.append(" }");
+}
+
+
+} // namespace Impl
+
+
 template <typename S, typename I = typename S::ConstIterator>
 [[nodiscard]] std::string structToString(const S& data, bool wrap = true)
 	/// Utility function for converting DynamicStruct to std::string.
@@ -42,26 +69,7 @@ template <typename S, typename I = typename S::ConstIterator>
 	/// (useful to prevent JSON fragments from being treated as strings).
 {
 	std::string val;
-	val.append("{ ");
-	I it = data.begin();
-	I itEnd = data.end();
-	if (!data.empty())
-	{
-		const Var key(it->first);
-		Impl::appendJSONKey(val, key);
-		val.append(": ");
-		Impl::appendJSONValue(val, it->second, wrap);
-		++it;
-	}
-	for (; it != itEnd; ++it)
-	{
-		val.append(", ");
-		const Var key(it->first);
-		Impl::appendJSONKey(val, key);
-		val.append(": ");
-		Impl::appendJSONValue(val, it->second, wrap);
-	}
-	val.append(" }");
+	Impl::structToJSON<S, I>(data, val, wrap);
 	return val;
 }
 
@@ -519,6 +527,11 @@ public:
 	void convert(std::string& val) const override
 	{
 		val = structToString(_val);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		Impl::structToJSON(_val, json);
 	}
 
 	void convert(Poco::DateTime&) const override

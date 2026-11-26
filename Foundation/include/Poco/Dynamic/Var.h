@@ -47,12 +47,19 @@ namespace Impl {
 
 
 template <typename T>
+concept StoredAsString = std::is_same_v<std::decay_t<T>, char*> || std::is_same_v<std::decay_t<T>, const char*> ||
+	std::is_same_v<std::remove_cv_t<T>, std::string_view>;
+	/// A character pointer, a character array or a std::string_view,
+	/// which Var stores as a std::string (see Var(const char*), Var(std::string_view)).
+
+
+template <typename T>
 concept MovableIntoVar = std::is_same_v<T, std::remove_cvref_t<T>> &&
-	!std::is_same_v<T, Var> && !std::is_pointer_v<T> && !std::is_array_v<T> &&
+	!std::is_same_v<T, Var> && !std::is_pointer_v<T> && !std::is_array_v<T> && !StoredAsString<T> &&
 	!requires (const T& value) { value.operator Var(); };
 	/// The type of an rvalue that Var(T&&) and operator = (T&&) move into a Var:
 	/// a deduced T that is neither a reference nor const, and not a Var,
-	/// a pointer, an array or a type with a conversion operator to Var.
+	/// a pointer, an array, a std::string_view or a type with a conversion operator to Var.
 
 
 template <typename T>
@@ -197,7 +204,7 @@ public:
 	Var();
 		/// Creates an empty Var.
 
-	template <typename T>
+	template <typename T> requires (!Impl::StoredAsString<T>)
 	Var(const T& val)
 		/// Creates the Var from the given value.
 	{
@@ -213,7 +220,13 @@ public:
 	}
 
 	Var(const char* pVal);
-		// Convenience constructor for const char* which gets mapped to a std::string internally, i.e. pVal is deep-copied.
+		/// Creates the Var holding a std::string copy of the null-terminated string pVal.
+		/// A char* and a character array are stored the same way.
+		///
+		/// Throws an InvalidArgumentException if pVal is null.
+
+	Var(std::string_view val);
+		/// Creates the Var holding a std::string copy of val.
 
 	Var(const Var& other);
 		/// Copy constructor.
@@ -374,7 +387,7 @@ public:
 		return extract<T>();
 	}
 
-	template <typename T>
+	template <typename T> requires (!Impl::StoredAsString<T>)
 	Var& operator = (const T& other)
 		/// Assignment operator for assigning POD to Var
 	{
@@ -700,33 +713,32 @@ public:
 	[[nodiscard]] std::string toString() const;
 		/// Returns the stored value as string.
 
-	[[nodiscard]] static Var parse(const std::string& val);
-		/// Parses the string which must be in JSON format.
-		/// Throws a DataFormatException if a separator or a closing bracket is missing,
-		/// or if objects and arrays are nested deeper than 128 levels.
+	void appendJSON(std::string& json) const;
+		/// Appends the value in JSON format, as toString(const Var&) returns it, to json.
+
+	[[nodiscard]] static Var parse(std::string_view json);
+		/// Parses a JSON text (RFC 8259) and returns its value: an object as a
+		/// DynamicStruct, an array as a std::vector<Var>, a string as a std::string,
+		/// true and false as bool and null as an empty Var. An integer is an Int64,
+		/// above the range of Int64 a UInt64, above that a double; a number with a
+		/// fraction or an exponent is a double. Escape sequences, \uXXXX with
+		/// surrogate pairs among them, are decoded to UTF-8. The bytes of a string
+		/// are taken as they are, without a check that they are valid UTF-8. Of
+		/// members with the same name, the first one is kept.
+		///
+		/// Throws a SyntaxException if json is not a JSON text, if objects and arrays
+		/// are nested deeper than 128 levels or if a number is outside the range of double.
 
 	[[nodiscard]] static std::string toString(const Var& var);
 		/// Converts the Var to a string in JSON format. Note that toString(const Var&) will return
 		/// a different result than Var::convert<std::string>() and Var::toString()!
+		/// NaN and infinity are written as null.
 
 private:
-	static constexpr std::size_t MAX_PARSE_DEPTH = 128;
-		/// Bounds the recursion of parse() so that nested input cannot exhaust the stack.
-
 	[[nodiscard]] Var& getAt(std::size_t n);
 	[[nodiscard]] const Var& getAt(std::size_t n) const;
 	[[nodiscard]] Var& getAt(std::string_view name);
 	[[nodiscard]] const Var& getAt(std::string_view name) const;
-
-	[[nodiscard]] static Var parse(const std::string& val, std::string::size_type& pos, std::size_t depth);
-		/// Parses the string which must be in JSON format.
-		/// The depth is the number of objects and arrays that enclose the value.
-
-	[[nodiscard]] static Var parseObject(const std::string& val, std::string::size_type& pos, std::size_t depth);
-	[[nodiscard]] static Var parseArray(const std::string& val, std::string::size_type& pos, std::size_t depth);
-	[[nodiscard]] static std::string parseString(const std::string& val, std::string::size_type& pos);
-	[[nodiscard]] static std::string parseJSONString(const std::string& val, std::string::size_type& pos);
-	static void skipWhiteSpace(const std::string& val, std::string::size_type& pos);
 
 	[[nodiscard]] static Var calculate(const Var& left, Impl::Operation operation, const Var& right);
 		/// Implements the arithmetic operators.
@@ -788,7 +800,6 @@ private:
 		_placeholder.assign<VarHolderImpl<ValueType>, ValueType>(value);
 	}
 
-	void construct(const char* value);
 	void construct(const Var& other);
 
 	template <typename T>
@@ -845,13 +856,6 @@ static_assert(std::is_nothrow_move_assignable_v<Var>, "the move assignment of Va
 
 // Defaulted outside the class, so that value-initialization does not zero the storage first.
 inline Var::Var() = default;
-
-
-inline void Var::construct(const char* value)
-{
-	const std::string val(value);
-	_placeholder.assign<VarHolderImpl<std::string>, std::string>(val);
-}
 
 
 inline void Var::construct(const Var& other)
@@ -1163,6 +1167,16 @@ inline std::size_t Var::size() const
 {
 	VarHolder* pHolder = content();
 	return (pHolder != nullptr) ? pHolder->size() : 0;
+}
+
+
+inline void Var::appendJSON(std::string& json) const
+{
+	const VarHolder* pHolder = content();
+	if (pHolder == nullptr)
+		json.append("null");
+	else
+		pHolder->appendJSON(json);
 }
 
 

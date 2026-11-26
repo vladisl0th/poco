@@ -96,13 +96,17 @@ public:
 	[[nodiscard]] std::string toString() const
 		/// Returns the Pair as a JSON object with one member.
 	{
-		std::string str("{ ");
-		const Var key(_data.first);
-		Impl::appendJSONKey(str, key);
-		str.append(": ");
-		Impl::appendJSONValue(str, _data.second);
-		str.append(" }");
+		std::string str;
+		appendJSON(str);
 		return str;
+	}
+
+	void appendJSON(std::string& json) const
+		/// Appends the Pair as a JSON object with one member to json.
+	{
+		json.append("{ ");
+		Impl::appendJSONMember(json, _data.first, _data.second);
+		json.append(" }");
 	}
 
 private:
@@ -191,6 +195,11 @@ public:
 
 	void convert(std::string& val) const override;
 
+	void appendJSON(std::string& json) const override
+	{
+		_val.appendJSON(json);
+	}
+
 	void convert(Poco::DateTime&) const override
 	{
 		throw BadCastException("Cannot cast Pair type to DateTime");
@@ -277,7 +286,7 @@ private:
 template <typename K>
 void VarHolderImpl<Pair<K>>::convert(std::string& val) const
 {
-	val.append(_val.toString());
+	val = _val.toString();
 }
 
 

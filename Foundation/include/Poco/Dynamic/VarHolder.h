@@ -29,6 +29,7 @@
 #include "Poco/DateTimeFormatter.h"
 #include "Poco/DateTimeParser.h"
 #include "Poco/String.h"
+#include "Poco/JSONString.h"
 #include "Poco/UnicodeConverter.h"
 #include "Poco/UTFString.h"
 #include "Poco/UTF8String.h"
@@ -120,6 +121,20 @@ void containerToJSON(C& cont, std::string& val)
 		appendJSONValue(val, *it);
 	}
 	val.append(" ]");
+}
+
+
+template <typename K>
+void appendJSONMember(std::string& val, const K& name, const Var& value, bool wrap = true)
+	/// Appends a member of a JSON object to val: the name as a JSON string,
+	/// ": " and the value as appendJSONValue() appends it.
+{
+	if constexpr (std::is_same_v<K, std::string>)
+		val.append(Poco::toJSON(name));
+	else
+		appendJSONKey(val, name);
+	val.append(": ");
+	appendJSONValue(val, value, wrap);
 }
 
 
@@ -582,6 +597,13 @@ public:
 	/// Throws BadCastException. Must be overridden in a type
 	/// specialization in order to support the conversion.
 
+	virtual void appendJSON(std::string& json) const;
+		/// Appends the value in JSON format to json (see Var::toString(const Var&)).
+		///
+		/// The default implementation appends the conversion to std::string.
+		/// A specialization whose value is a JSON string, number, array or
+		/// object overrides it.
+
 	[[nodiscard]] virtual bool isArray() const;
 		/// Returns false. Must be overridden by a type
 		/// specialization that holds an array.
@@ -698,6 +720,9 @@ public:
 protected:
 	VarHolder() = default;
 		/// Creates the VarHolder.
+
+	void appendStringAsJSON(std::string& json) const;
+		/// Appends the conversion to std::string as a JSON string to json.
 
 	template <typename T>
 	[[nodiscard]] VarHolder* cloneHolder(Placeholder<VarHolder>* pVarHolder, const T& val) const
@@ -886,6 +911,22 @@ inline void VarHolder::convert(std::string& /*val*/) const
 inline void VarHolder::convert(Poco::UTF16String& /*val*/) const
 {
 	throw BadCastException("Can not convert to Poco::UTF16String");
+}
+
+
+inline void VarHolder::appendJSON(std::string& json) const
+{
+	std::string text;
+	convert(text);
+	json.append(text);
+}
+
+
+inline void VarHolder::appendStringAsJSON(std::string& json) const
+{
+	std::string text;
+	convert(text);
+	json.append(Poco::toJSON(text));
 }
 
 
@@ -1211,6 +1252,23 @@ public:
 		UnicodeConverter::convert(str, val);
 	}
 
+	void appendJSON(std::string& json) const override
+	{
+		if constexpr (std::is_floating_point_v<T>)
+		{
+			// JSON has no NaN and no infinity.
+			if (!std::isfinite(_val))
+			{
+				json.append("null");
+				return;
+			}
+		}
+		if constexpr (std::is_same_v<T, long double>)
+			NumberFormatter::append(json, Impl::convertNumber<double>(_val));
+		else
+			NumberFormatter::append(json, _val);
+	}
+
 	void convert(DateTime& val) const override
 	{
 		if constexpr (HOLDS_EPOCH_MICROSECONDS)
@@ -1525,6 +1583,11 @@ public:
 		val = (_val ? "true" : "false");
 	}
 
+	void appendJSON(std::string& json) const override
+	{
+		json.append(_val ? "true" : "false");
+	}
+
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
 	{
 		return cloneHolder(pVarHolder, _val);
@@ -1678,6 +1741,11 @@ public:
 	void convert(std::string& val) const override
 	{
 		val = std::string(1, _val);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
 	}
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -1856,6 +1924,11 @@ public:
 	void convert(Poco::UTF16String& val) const override
 	{
 		Poco::UnicodeConverter::convert(_val, val);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		json.append(Poco::toJSON(_val));
 	}
 
 	void convert(DateTime& val) const override
@@ -2060,6 +2133,11 @@ public:
 		UnicodeConverter::convert(_val, val);
 	}
 
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
+	}
+
 	void convert(DateTime& val) const override
 	{
 		val = Impl::parseTimeValue<DateTime>(toStdString());
@@ -2159,7 +2237,14 @@ public:
 
 	void convert(std::string& val) const override
 	{
-		Impl::containerToJSON(_val, val);
+		std::string json;
+		Impl::containerToJSON(_val, json);
+		val = std::move(json);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		Impl::containerToJSON(_val, json);
 	}
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -2250,7 +2335,14 @@ public:
 
 	void convert(std::string& val) const override
 	{
-		Impl::containerToJSON(_val, val);
+		std::string json;
+		Impl::containerToJSON(_val, json);
+		val = std::move(json);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		Impl::containerToJSON(_val, json);
 	}
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -2346,7 +2438,14 @@ public:
 
 	void convert(std::string& val) const override
 	{
-		Impl::containerToJSON(_val, val);
+		std::string json;
+		Impl::containerToJSON(_val, json);
+		val = std::move(json);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		Impl::containerToJSON(_val, json);
 	}
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -2475,6 +2574,11 @@ public:
 	void convert(std::string& val) const override
 	{
 		val = Impl::formatTimeValue(_val);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
 	}
 
 	void convert(DateTime& val) const override
@@ -2614,6 +2718,11 @@ public:
 	void convert(std::string& val) const override
 	{
 		val = Impl::formatTimeValue(_val);
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
 	}
 
 	void convert(DateTime& val) const override
@@ -2756,6 +2865,11 @@ public:
 		val = Impl::formatTimeValue(_val);
 	}
 
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
+	}
+
 	void convert(DateTime& val) const override
 	{
 		val = _val;
@@ -2870,6 +2984,11 @@ public:
 	void convert(std::string& val) const override
 	{
 		val = _val.toString();
+	}
+
+	void appendJSON(std::string& json) const override
+	{
+		appendStringAsJSON(json);
 	}
 
 	void convert(UUID& val) const override

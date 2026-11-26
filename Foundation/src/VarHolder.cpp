@@ -21,6 +21,7 @@
 #include "Poco/OrderedMap.h"
 #include "Poco/OrderedSet.h"
 #include "Poco/Types.h"
+#include "Poco/UTFString.h"
 #include <functional>
 #include <string>
 #include <typeinfo>
@@ -51,12 +52,6 @@ template class Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 namespace Impl {
 
 
-void escape(std::string& target, const std::string& source)
-{
-	target = toJSON(source);
-}
-
-
 void throwRangeException(const std::string& value, const std::type_info& from, const std::type_info& to)
 {
 	throw RangeException(Poco::format("%s value %s does not fit into %s", demangle(from.name()), value, demangle(to.name())));
@@ -66,8 +61,8 @@ void throwRangeException(const std::string& value, const std::type_info& from, c
 bool isJSONString(const Var& any)
 {
 	return any.type() == typeid(std::string) ||
+		any.type() == typeid(Poco::UTF16String) ||
 		any.type() == typeid(char) ||
-		any.type() == typeid(char*) ||
 		any.type() == typeid(Poco::DateTime) ||
 		any.type() == typeid(Poco::LocalDateTime) ||
 		any.type() == typeid(Poco::Timestamp) ||
@@ -77,9 +72,7 @@ bool isJSONString(const Var& any)
 
 void appendJSONString(std::string& val, const Var& any)
 {
-	std::string json;
-	escape(json, any.convert<std::string>());
-	val.append(json);
+	val.append(toJSON(any.convert<std::string>()));
 }
 
 
@@ -91,25 +84,18 @@ void appendJSONKey(std::string& val, const Var& any)
 
 void appendJSONValue(std::string& val, const Var& any, bool wrap)
 {
-	if (any.isEmpty())
+	// isJSONString() compares type_info, so only the rare unwrapped output calls it.
+	if (wrap || !isJSONString(any))
 	{
-		val.append("null");
+		any.appendJSON(val);
 	}
-	else if (any.isString() && any.extract<std::string>().empty())
+	else if (any.isString() && any.size() == 0)
 	{
 		val.append("\"\"");
 	}
 	else
 	{
-		bool isStr = wrap && isJSONString(any);
-		if (isStr)
-		{
-			appendJSONString(val, any.convert<std::string>());
-		}
-		else
-		{
-			val.append(any.convert<std::string>());
-		}
+		val.append(any.convert<std::string>());
 	}
 }
 

@@ -3652,7 +3652,7 @@ void VarTest::testJSONRoundtripStruct()
 	std::string sStr = Var::toString(aStr);
 	Var a = Var::parse(sStr);
 	assertTrue (a["i64"].isInteger());
-	assertTrue (!a["u64"].isSigned());
+	assertTrue (a["u64"].type() == typeid(Poco::Int64));
 	assertTrue (a["b"].isBoolean());
 	assertTrue (a["d"].isNumeric());
 	assertTrue (a["s"].isString());
@@ -3677,7 +3677,7 @@ void VarTest::testJSONDeserializeArrayWrongClose()
 			{
 				Var v = Var::parse(json);
 			}
-			catch (DataFormatException&)
+			catch (SyntaxException&)
 			{
 				*pThrown = true;
 			}
@@ -3699,7 +3699,7 @@ void VarTest::testJSONDeserializeMalformed()
 			Var v = Var::parse(json);
 			failmsg("malformed JSON - must throw: " + json);
 		}
-		catch (DataFormatException&)
+		catch (SyntaxException&)
 		{
 		}
 	}
@@ -3725,7 +3725,7 @@ void VarTest::testJSONDeserializeNestingLimit()
 		Var v = Var::parse(arrays129);
 		failmsg("nesting deeper than 128 levels - must throw");
 	}
-	catch (DataFormatException&)
+	catch (SyntaxException&)
 	{
 	}
 
@@ -3735,7 +3735,7 @@ void VarTest::testJSONDeserializeNestingLimit()
 		Var v = Var::parse(objects129);
 		failmsg("nesting deeper than 128 levels - must throw");
 	}
-	catch (DataFormatException&)
+	catch (SyntaxException&)
 	{
 	}
 }
@@ -6044,12 +6044,11 @@ void VarTest::testArithmeticOfMixedVars()
 	assertTrue (reversed.type() == typeid(double));
 	assertTrue (reversed == 3.5);
 
-	// Var::parse() holds a non-negative integer as UInt64, so 3 - 5 is an unsigned wrap.
+	// Var::parse() holds an integer that fits as Int64, so 3 - 5 is -2.
 	const Var parsed = Var::parse("[3,5]");
-	assertTrue (throws<RangeException>([&parsed] { return parsed[0] - parsed[1]; }));
-	const Var difference = parsed[1] - parsed[0];
-	assertTrue (difference.type() == typeid(Poco::UInt64));
-	assertTrue (difference == 2);
+	const Var difference = parsed[0] - parsed[1];
+	assertTrue (difference.type() == typeid(Poco::Int64));
+	assertTrue (difference == -2);
 
 	assertTrue (throws<InvalidArgumentException>([] { return Var(true) + Var(true); }));
 	const Var letter = Var('a') - Var(100);
@@ -6291,6 +6290,222 @@ void VarTest::testNumberWithTypeIdOfAnotherLibrary()
 }
 
 
+void VarTest::testCharPointerIsStoredAsString()
+{
+	char text[] = "abc";
+	char* pText = text;
+	const char* pConstText = text;
+	const Var fromPointer(pText);
+	const Var fromConstPointer(pConstText);
+	const Var fromArray(text);
+	const Var fromLiteral("abc");
+	text[0] = 'x';
+	for (const Var* pVar: {&fromPointer, &fromConstPointer, &fromArray, &fromLiteral})
+	{
+		assertTrue (pVar->type() == typeid(std::string));
+		assertTrue (*pVar == "abc");
+		assertEqual ("abc", pVar->toString());
+		assertEqual ("\"abc\"", Var::toString(*pVar));
+	}
+
+	Var assigned(1);
+	assigned = pText;
+	assertTrue (assigned.type() == typeid(std::string));
+	assertTrue (assigned == "xbc");
+	assigned = 1;
+	assigned = text;
+	assertTrue (assigned.type() == typeid(std::string));
+	assertTrue (assigned == "xbc");
+}
+
+
+void VarTest::testStringViewIsStoredAsString()
+{
+	std::string text("abcdef");
+	const std::string_view view(text.data(), 3);
+	const Var fromView(view);
+	const Var fromRvalue(std::string_view(text).substr(3));
+	Var assigned(1);
+	assigned = view;
+	text.assign("xxxxxx");
+	assertTrue (fromView.type() == typeid(std::string));
+	assertTrue (fromView == "abc");
+	assertTrue (fromRvalue.type() == typeid(std::string));
+	assertTrue (fromRvalue == "def");
+	assertTrue (assigned.type() == typeid(std::string));
+	assertTrue (assigned == "abc");
+	assertEqual ("\"abc\"", Var::toString(fromView));
+}
+
+
+void VarTest::testNullCharPointerThrows()
+{
+	const char* pNull = nullptr;
+	assertTrue (throws<InvalidArgumentException>([pNull] { return Var(pNull); }));
+	Var target(1);
+	assertTrue (throws<InvalidArgumentException>([&target, pNull] { target = pNull; }));
+	assertTrue (target == 1);
+}
+
+
+void VarTest::testJSONParseDecodesUnicodeEscapes()
+{
+	assertEqual ("Jos\xC3\xA9", Var::parse("\"Jos\\u00e9\"").extract<std::string>());
+	assertEqual ("\xE2\x82\xAC", Var::parse("[\"\\u20AC\"]")[0].extract<std::string>());
+	// U+1F600 as a surrogate pair
+	assertEqual ("\xF0\x9F\x98\x80", Var::parse("\"\\ud83d\\uDE00\"").extract<std::string>());
+	assertEqual (std::string(1, '\0'), Var::parse("\"\\u0000\"").extract<std::string>());
+	assertEqual ("\"\\/\b\f\n\r\t", Var::parse("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"").extract<std::string>());
+
+	const std::string invalid[] = { "\"\\ud83d\"", "\"\\ud83dx\"", "\"\\ud83d\\u0041\"", "\"\\ude00\"",
+		"\"\\u12\"", "\"\\u12g4\"", "\"\\u+123\"", "\"\\x41\"", "\"\\a\"", "\"\\" };
+	for (const std::string& json: invalid)
+	{
+		if (!throws<SyntaxException>([&json] { return Var::parse(json); }))
+			failmsg("invalid escape sequence - must throw: " + json);
+	}
+}
+
+
+void VarTest::testJSONParseRejectsMalformedText()
+{
+	const std::string inputs[] = { "", " ", "[1,,2]", "{\"a\":}", "[1] x", "[1,]", "{\"a\":1,}", "[01]", "-",
+		"+1", ".5", "1.", "1e", "1e+", "--1", "abc", "'a'", "tru", "nulls", "{1:2}", "{\"a\" 1}", "[1 2]",
+		"\"a", "\"a\x01\"", "[\"a\tb\"]", "\v1", "1\f", "[", "{" };
+	for (const std::string& json: inputs)
+	{
+		if (!throws<SyntaxException>([&json] { return Var::parse(json); }))
+			failmsg("malformed JSON - must throw: " + json);
+	}
+
+	const Var value = Var::parse(" \t\r\n[ 1 , {\"a\" : true } ]\n");
+	assertEqual (2, value.size());
+	assertTrue (value[1]["a"] == true);
+}
+
+
+void VarTest::testJSONParseNumbers()
+{
+	const Var exponent = Var::parse("1e3");
+	assertTrue (exponent.type() == typeid(double));
+	assertTrue (exponent == 1000.0);
+	assertTrue (Var::parse("-2.5E-1") == -0.25);
+	assertTrue (Var::parse("1E+2") == 100.0);
+	assertTrue (Var::parse("0.5").type() == typeid(double));
+
+	assertTrue (Var::parse("3").type() == typeid(Poco::Int64));
+	assertTrue (Var::parse("-0").type() == typeid(Poco::Int64));
+	const Var maxSigned = Var::parse("9223372036854775807");
+	assertTrue (maxSigned.type() == typeid(Poco::Int64));
+	assertTrue (maxSigned == std::numeric_limits<Poco::Int64>::max());
+	const Var minSigned = Var::parse("-9223372036854775808");
+	assertTrue (minSigned.type() == typeid(Poco::Int64));
+	assertTrue (minSigned == std::numeric_limits<Poco::Int64>::min());
+	const Var aboveSigned = Var::parse("9223372036854775808");
+	assertTrue (aboveSigned.type() == typeid(Poco::UInt64));
+	assertTrue (aboveSigned == Poco::UInt64(9223372036854775808ULL));
+	const Var aboveUnsigned = Var::parse("18446744073709551616");
+	assertTrue (aboveUnsigned.type() == typeid(double));
+	assertTrue (aboveUnsigned == 18446744073709551616.0);
+	const Var belowSigned = Var::parse("-9223372036854775809");
+	assertTrue (belowSigned.type() == typeid(double));
+	assertTrue (throws<SyntaxException>([] { return Var::parse("1e400"); }));
+}
+
+
+void VarTest::testContainerToStringAssigns()
+{
+	std::string text("x");
+	Var(std::vector<Var>{1, 2}).convert(text);
+	assertEqual ("[ 1, 2 ]", text);
+	text = "x";
+	Var(std::list<Var>{1, 2}).convert(text);
+	assertEqual ("[ 1, 2 ]", text);
+	text = "x";
+	Var(std::deque<Var>{1, 2}).convert(text);
+	assertEqual ("[ 1, 2 ]", text);
+	text = "x";
+	Var(Pair<std::string>("k", 1)).convert(text);
+	assertEqual ("{ \"k\": 1 }", text);
+}
+
+
+void VarTest::testJSONOutputOfUTF16String()
+{
+	const auto text = UnicodeConverter::to<UTF16String>("Jos\xC3\xA9 \"q\"");
+	const std::string expected("\"Jos\xC3\xA9 \\\"q\\\"\"");
+	assertEqual (expected, Var::toString(Var(text)));
+	DynamicStruct object;
+	object["name"] = text;
+	assertEqual ("{ \"name\": " + expected + " }", Var::toString(object));
+	assertEqual ("{ \"name\": " + expected + " }", Var(object).convert<std::string>());
+	assertEqual ("[ " + expected + " ]", Var::toString(std::vector<Var>{Var(text)}));
+	assertEqual ("\"\"", Var::toString(Var(UTF16String())));
+}
+
+
+void VarTest::testJSONOutputOfNonFiniteNumbers()
+{
+	const double inf = std::numeric_limits<double>::infinity();
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	assertEqual ("null", Var::toString(Var(nan)));
+	assertEqual ("null", Var::toString(Var(inf)));
+	assertEqual ("null", Var::toString(Var(-inf)));
+	assertEqual ("null", Var::toString(Var(std::numeric_limits<float>::infinity())));
+	assertEqual ("null", Var::toString(Var(std::numeric_limits<long double>::quiet_NaN())));
+	assertEqual ("[ 1.5, null, null ]", Var::toString(std::vector<Var>{Var(1.5), Var(nan), Var(inf)}));
+	DynamicStruct object;
+	object["x"] = nan;
+	assertEqual ("{ \"x\": null }", Var(object).convert<std::string>());
+}
+
+
+void VarTest::testJSONRoundTripOfNestedValues()
+{
+	DynamicStruct inner;
+	inner["text"] = "quote \" backslash \\ slash / control \x01\x1f tab \t newline \n";
+	inner["unicode"] = "Jos\xC3\xA9 \xF0\x9F\x98\x80";
+	inner["empty"] = "";
+	inner["null"] = Var();
+	inner["true"] = true;
+	inner["false"] = false;
+	inner["integer"] = -42;
+	inner["large"] = std::numeric_limits<Poco::UInt64>::max();
+	inner["fraction"] = 0.1;
+	inner["tiny"] = 5e-324;
+	inner["huge"] = 1.7976931348623157e308;
+	DynamicStruct outer;
+	outer["object"] = inner;
+	outer["array"] = std::vector<Var>{Var(inner), Var(std::vector<Var>()), Var(DynamicStruct()), Var(1), Var("x")};
+	const Var value(outer);
+
+	const std::string json = Var::toString(value);
+	const Var parsed = Var::parse(json);
+	assertTrue (parsed == value);
+	assertEqual (json, Var::toString(parsed));
+	for (const auto& [name, member]: inner)
+	{
+		assertTrue (parsed["object"][name] == member);
+		assertTrue (parsed["array"][0][name] == member);
+	}
+}
+
+
+void VarTest::testAppendJSON()
+{
+	std::string json("[");
+	Var(1).appendJSON(json);
+	json.append(", ");
+	Var().appendJSON(json);
+	json.append(", ");
+	Var("a\"b").appendJSON(json);
+	json.append(", ");
+	Pair<std::string>("k", 2).appendJSON(json);
+	json.append("]");
+	assertEqual ("[1, null, \"a\\\"b\", { \"k\": 2 }]", json);
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -6440,6 +6655,17 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testComparisonOrder);
 	CppUnit_addTest(pSuite, VarTest, testSortMixedValues);
 	CppUnit_addTest(pSuite, VarTest, testNumberWithTypeIdOfAnotherLibrary);
+	CppUnit_addTest(pSuite, VarTest, testCharPointerIsStoredAsString);
+	CppUnit_addTest(pSuite, VarTest, testStringViewIsStoredAsString);
+	CppUnit_addTest(pSuite, VarTest, testNullCharPointerThrows);
+	CppUnit_addTest(pSuite, VarTest, testJSONParseDecodesUnicodeEscapes);
+	CppUnit_addTest(pSuite, VarTest, testJSONParseRejectsMalformedText);
+	CppUnit_addTest(pSuite, VarTest, testJSONParseNumbers);
+	CppUnit_addTest(pSuite, VarTest, testContainerToStringAssigns);
+	CppUnit_addTest(pSuite, VarTest, testJSONOutputOfUTF16String);
+	CppUnit_addTest(pSuite, VarTest, testJSONOutputOfNonFiniteNumbers);
+	CppUnit_addTest(pSuite, VarTest, testJSONRoundTripOfNestedValues);
+	CppUnit_addTest(pSuite, VarTest, testAppendJSON);
 
 	return pSuite;
 }

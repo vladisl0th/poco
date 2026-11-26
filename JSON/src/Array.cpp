@@ -16,6 +16,7 @@
 #include "Poco/JSON/Object.h"
 #include "Poco/JSON/Stringifier.h"
 #include "Poco/JSONString.h"
+#include <utility>
 
 
 using Poco::Dynamic::Var;
@@ -253,13 +254,13 @@ Poco::Dynamic::Array Array::makeArray(const JSON::Array::Ptr& arr)
 		{
 			Object::Ptr pObj = arr->getObject(index);
 			DynamicStruct str = Poco::JSON::Object::makeStruct(pObj);
-			vec.insert(vec.end(), str);
+			vec.insert(vec.end(), std::move(str));
 		}
 		else if (arr->isArray(it))
 		{
 			Array::Ptr pArr = arr->getArray(index);
 			std::vector<Poco::Dynamic::Var> v = makeArray(pArr);
-			vec.insert(vec.end(), v);
+			vec.insert(vec.end(), std::move(v));
 		}
 		else
 			vec.insert(vec.end(), *it);

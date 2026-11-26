@@ -170,6 +170,17 @@ public:
 	void testComparisonOrder();
 	void testSortMixedValues();
 	void testNumberWithTypeIdOfAnotherLibrary();
+	void testCharPointerIsStoredAsString();
+	void testStringViewIsStoredAsString();
+	void testNullCharPointerThrows();
+	void testJSONParseDecodesUnicodeEscapes();
+	void testJSONParseRejectsMalformedText();
+	void testJSONParseNumbers();
+	void testContainerToStringAssigns();
+	void testJSONOutputOfUTF16String();
+	void testJSONOutputOfNonFiniteNumbers();
+	void testJSONRoundTripOfNestedValues();
+	void testAppendJSON();
 
 	void setUp();
 	void tearDown();

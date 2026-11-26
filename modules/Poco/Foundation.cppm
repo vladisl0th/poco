@@ -964,10 +964,12 @@ export namespace Poco {
 
 		namespace Impl {
 			using Poco::Dynamic::Impl::appendJSONKey;
+			using Poco::Dynamic::Impl::appendJSONMember;
 			using Poco::Dynamic::Impl::appendJSONString;
 			using Poco::Dynamic::Impl::appendJSONValue;
 			using Poco::Dynamic::Impl::containerToJSON;
 			using Poco::Dynamic::Impl::isJSONString;
+			using Poco::Dynamic::Impl::structToJSON;
 		}
 	}
 }
