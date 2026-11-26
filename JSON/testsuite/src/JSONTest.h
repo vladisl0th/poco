@@ -97,6 +97,12 @@ public:
 	void testVarMoveKeepsContent();
 	void testVarExtractByTypeId();
 	void testArrayVarIsArray();
+	void testArrayVarElementAccess();
+	void testObjectVarElementAccess();
+	void testObjectFind();
+	void testArrayVarWriteUpdatesConversion();
+	void testObjectVarWriteUpdatesConversion();
+	void testObjectIteratorWriteUpdatesConversion();
 
 	void setUp();
 	void tearDown();

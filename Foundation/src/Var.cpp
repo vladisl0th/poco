@@ -17,8 +17,6 @@
 #include "Poco/Ascii.h"
 #include <algorithm>
 #include <vector>
-#include <list>
-#include <deque>
 #include <utility>
 
 
@@ -330,33 +328,6 @@ void Var::empty()
 }
 
 
-Var& Var::getAt(std::size_t n)
-{
-	if (isVector())
-		return holderImpl<std::vector<Var>,
-			InvalidAccessException>("Not a vector.")->operator[](n);
-	else if (isList())
-		return holderImpl<std::list<Var>,
-			InvalidAccessException>("Not a list.")->operator[](n);
-	else if (isDeque())
-		return holderImpl<std::deque<Var>,
-			InvalidAccessException>("Not a deque.")->operator[](n);
-	else if (isStruct())
-	{
-		if (isOrdered())
-			return structIndexOperator(holderImpl<Struct<int, OrderedMap<int, Var>, OrderedSet<int>>,
-				InvalidAccessException>("Not a struct."), static_cast<int>(n));
-		else
-			return structIndexOperator(holderImpl<Struct<int, std::map<int, Var>, std::set<int>>,
-				InvalidAccessException>("Not a struct."), static_cast<int>(n));
-	}
-	else if (!isString() && !isEmpty() && (n == 0))
-		return *this;
-
-	throw RangeException("Index out of bounds.");
-}
-
-
 char& Var::at(std::size_t n)
 {
 	if (isString())
@@ -366,20 +337,6 @@ char& Var::at(std::size_t n)
 	}
 
 	throw InvalidAccessException("Not a string.");
-}
-
-
-Var& Var::getAt(const std::string& name)
-{
-	if (isStruct())
-	{
-		if (isOrdered())
-			return structIndexOperator(holderImpl<OrderedDynamicStruct, InvalidAccessException>("Not a struct."), name);
-		else
-			return structIndexOperator(holderImpl<DynamicStruct, InvalidAccessException>("Not a struct."), name);
-	}
-
-	throw InvalidAccessException("Not a struct.");
 }
 
 

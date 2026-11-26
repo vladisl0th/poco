@@ -41,8 +41,13 @@
 #include <bit>
 #include <cstdint>
 #include <cmath>
+#include <algorithm>
+#include <concepts>
+#include <iterator>
 #include <limits>
+#include <ranges>
 #include <string>
+#include <thread>
 #include <vector>
 
 
@@ -2782,22 +2787,22 @@ void VarTest::testArrayIdxOperator()
 	Var d19(s19);
 
 	testGetIdxMustThrow(d1, 0);
-	testGetIdxNoThrow(d2, 0);
-	testGetIdxNoThrow(d3, 0);
-	testGetIdxNoThrow(d4, 0);
-	testGetIdxNoThrow(d5, 0);
-	testGetIdxNoThrow(d6, 0);
-	testGetIdxNoThrow(d7, 0);
-	testGetIdxNoThrow(d8, 0);
-	testGetIdxNoThrow(d9, 0);
-	testGetIdxNoThrow(d10, 0);
-	testGetIdxNoThrow(d11, 0);
-	testGetIdxNoThrow(d12, 0);
-	testGetIdxNoThrow(d13, 0);
-	testGetIdxNoThrow(d14, 0);
-	testGetIdxNoThrow(d15, 0);
-	testGetIdxNoThrow(d16, 0);
-	testGetIdxNoThrow(d17, 0);
+	testGetIdxMustThrow(d2, 0);
+	testGetIdxMustThrow(d3, 0);
+	testGetIdxMustThrow(d4, 0);
+	testGetIdxMustThrow(d5, 0);
+	testGetIdxMustThrow(d6, 0);
+	testGetIdxMustThrow(d7, 0);
+	testGetIdxMustThrow(d8, 0);
+	testGetIdxMustThrow(d9, 0);
+	testGetIdxMustThrow(d10, 0);
+	testGetIdxMustThrow(d11, 0);
+	testGetIdxMustThrow(d12, 0);
+	testGetIdxMustThrow(d13, 0);
+	testGetIdxMustThrow(d14, 0);
+	testGetIdxMustThrow(d15, 0);
+	testGetIdxMustThrow(d16, 0);
+	testGetIdxMustThrow(d17, 0);
 	testGetIdx(d18, 0, s1);
 	testGetIdx(d18, 1, s2);
 
@@ -3570,12 +3575,6 @@ void VarTest::testUUID()
 }
 
 
-void VarTest::testGetIdxNoThrow(Var& a1, std::vector<Var>::size_type n)
-{
-	Var val1 = a1[n];
-}
-
-
 void VarTest::testGetIdxMustThrow(Var& a1, std::vector<Var>::size_type n)
 {
 	try
@@ -3686,7 +3685,7 @@ void VarTest::testIterator()
 	Var da;
 	try
 	{
-		auto it = da.begin();
+		(void) da.begin();
 		fail("calling begin() on empty Var must throw");
 	}
 	catch (const InvalidAccessException&) { }
@@ -3699,12 +3698,13 @@ void VarTest::testIterator()
 	da = 1;
 	assertTrue (!da.isEmpty());
 	assertTrue (da == 1);
-	assertTrue (da[0] == 1);
+	assertTrue (*da.begin() == 1);
 	try
 	{
-		da[1] = 2;
+		da[0] = 2;
+		fail ("element access on a scalar must throw");
 	}
-	catch (RangeException&) {}
+	catch (InvalidAccessException&) {}
 	assertTrue (da.begin() != da.end());
 	assertTrue (da.begin() <= da.end());
 	assertTrue (da.begin() < da.end());
@@ -5075,6 +5075,230 @@ void VarTest::testNumericConversionBoundaries()
 }
 
 
+void VarTest::testConstElementAccessDoesNotInsert()
+{
+	DynamicStruct ds;
+	ds["a"] = 1;
+	const Var sorted(ds);
+	try { (void) sorted["x"]; fail("must throw"); }
+	catch (NotFoundException&) {}
+	assertEqual (1, sorted.size());
+	assertTrue (sorted["a"] == 1);
+
+	OrderedDynamicStruct ods;
+	ods["a"] = 1;
+	const Var ordered(ods);
+	try { (void) ordered["x"]; fail("must throw"); }
+	catch (NotFoundException&) {}
+	assertEqual (1, ordered.size());
+
+	Struct<int> is;
+	is[1] = 1;
+	const Var intKeys(is);
+	try { (void) intKeys[2]; fail("must throw"); }
+	catch (NotFoundException&) {}
+	assertEqual (1, intKeys.size());
+	assertTrue (intKeys[1] == 1);
+
+	const Var array(Poco::Dynamic::Array{1, 2});
+	try { (void) array[2]; fail("must throw"); }
+	catch (RangeException&) {}
+	assertTrue (array[1] == 2);
+
+	Var mutableStruct(ds);
+	mutableStruct["x"] = 2;
+	assertEqual (2, mutableStruct.size());
+	assertTrue (std::as_const(mutableStruct)["x"] == 2);
+}
+
+
+void VarTest::testConstElementAccessFromThreads()
+{
+	DynamicStruct ds;
+	ds["a"] = 1;
+	ds["b"] = 2;
+	const Var shared(ds);
+	std::atomic<int> errors(0);
+
+	const auto reader = [&shared, &errors]()
+	{
+		for (int i = 0; i < 1000; ++i)
+		{
+			try
+			{
+				int sum = 0;
+				for (const Var& member: shared) sum += member.convert<int>();
+				if (sum != 3 || shared["a"] != 1) ++errors;
+				(void) shared["missing"];
+				++errors;
+			}
+			catch (NotFoundException&)
+			{
+			}
+			catch (Exception&)
+			{
+				++errors;
+			}
+		}
+	};
+	std::thread first(reader);
+	std::thread second(reader);
+	first.join();
+	second.join();
+
+	assertEqual (0, errors.load());
+	assertEqual (2, shared.size());
+}
+
+
+void VarTest::testStructIterationYieldsMembersInKeyOrder()
+{
+	Struct<int> intKeys;
+	intKeys[7] = "seven";
+	intKeys[-1] = "minus one";
+	intKeys[3] = "three";
+	Var v(intKeys);
+	std::vector<std::string> values;
+	for (auto it = v.begin(); it != v.end() && values.size() < 10; ++it) values.push_back(it->toString());
+	assertTrue (values == std::vector<std::string>({"minus one", "three", "seven"}));
+	assertEqual (3, v.size());
+
+	DynamicStruct sorted;
+	sorted["b"] = 2;
+	sorted["a"] = 1;
+	sorted["c"] = 3;
+	const Var constSorted(sorted);
+	std::vector<int> numbers;
+	for (const Var& member: constSorted) numbers.push_back(member.convert<int>());
+	assertTrue (numbers == std::vector<int>({1, 2, 3}));
+
+	OrderedDynamicStruct ordered;
+	ordered["b"] = 2;
+	ordered["a"] = 1;
+	ordered["c"] = 3;
+	Var orderedVar(ordered);
+	numbers.clear();
+	for (Var& member: orderedVar) numbers.push_back(member.convert<int>());
+	assertTrue (numbers == std::vector<int>({2, 1, 3}));
+	assertEqual (3, orderedVar.size());
+
+	Var sortedVar(sorted);
+	for (Var& member: sortedVar) member = member.convert<int>() * 10;
+	assertTrue (sortedVar["a"] == 10);
+	assertTrue (sortedVar["c"] == 30);
+}
+
+
+void VarTest::testIteratorArithmeticAtEnd()
+{
+	Var array(Poco::Dynamic::Array{1, 2, 3});
+	assertTrue (*(array.end() - 1) == 3);
+	assertTrue (*--array.end() == 3);
+	assertTrue (array.begin() + 3 == array.end());
+	try { (void) (array.end() + 1); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) (array.begin() - 1); fail("must throw"); }
+	catch (RangeException&) {}
+	try { (void) *array.end(); fail("must throw"); }
+	catch (InvalidAccessException&) {}
+
+	DynamicStruct ds;
+	ds["a"] = 1;
+	ds["b"] = 2;
+	const Var structVar(ds);
+	assertTrue (*(structVar.end() - 1) == 2);
+	assertTrue (*(structVar.end() - 2) == 1);
+	try { (void) (structVar.end() + 1); fail("must throw"); }
+	catch (RangeException&) {}
+}
+
+
+void VarTest::testListIteratorMovesInBothDirections()
+{
+	Var list(Poco::Dynamic::List{0, 1, 2, 3, 4});
+	int expected = 0;
+	for (auto it = list.begin(); it != list.end(); ++it) assertTrue (*it == expected++);
+	auto it = list.end();
+	while (it != list.begin())
+	{
+		--it;
+		assertTrue (*it == --expected);
+	}
+	assertTrue (*(it + 4) == 4);
+	it = it + 3;
+	assertTrue (*it == 3);
+	it = it - 2;
+	assertTrue (*it == 1);
+	assertTrue (*(list.end() - 1) == 4);
+	*it = 10;
+	assertTrue (list[1] == 10);
+}
+
+
+void VarTest::testIteratorIsRandomAccessRange()
+{
+	static_assert(std::random_access_iterator<Var::Iterator>);
+	static_assert(std::random_access_iterator<Var::ConstIterator>);
+	static_assert(std::ranges::random_access_range<Var>);
+	static_assert(std::ranges::random_access_range<const Var>);
+	static_assert(std::same_as<std::iter_reference_t<Var::Iterator>, Var&>);
+	static_assert(std::same_as<std::iter_reference_t<Var::ConstIterator>, const Var&>);
+	static_assert(std::same_as<decltype(*std::declval<const Var&>().begin()), const Var&>);
+	static_assert(std::convertible_to<Var::Iterator, Var::ConstIterator>);
+
+	Var array(Poco::Dynamic::Array{1, 2, 3, 2});
+	assertTrue (std::ranges::find(array, Var(3)) == array.begin() + 2);
+	assertEqual (2, std::ranges::count(array, Var(2)));
+
+	const Var& constArray = array;
+	Var::ConstIterator constIt = array.begin();
+	assertTrue (constIt == constArray.begin());
+	assertTrue (constIt[3] == 2);
+	assertTrue (*(1 + constIt) == 2);
+
+	assertEqual (4, array.end() - array.begin());
+	Var::Iterator it = array.begin();
+	Var::Iterator previous = it++;
+	assertTrue (previous == array.begin());
+	assertTrue (it - previous == 1);
+	it += 2;
+	assertTrue (*it == 2);
+	it -= 1;
+	assertTrue (*it == 3);
+	assertTrue (previous < it);
+	assertTrue (Var::Iterator() == Var::Iterator());
+}
+
+
+void VarTest::testElementAccessOnNonContainerThrows()
+{
+	Var scalar(1);
+	try { (void) scalar[0]; fail("must throw"); }
+	catch (InvalidAccessException&) {}
+	try { (void) std::as_const(scalar)["a"]; fail("must throw"); }
+	catch (InvalidAccessException&) {}
+
+	int count = 0;
+	for (const Var& element: std::as_const(scalar))
+	{
+		assertTrue (&element == &scalar);
+		++count;
+	}
+	assertEqual (1, count);
+}
+
+
+void VarTest::testPairElementAccessByName()
+{
+	Var pair(Pair<std::string>("key", 5));
+	assertTrue (pair["key"] == 5);
+	pair["key"] = 6;
+	assertTrue (std::as_const(pair)["key"] == 6);
+	try { (void) std::as_const(pair)["other"]; fail("must throw"); }
+	catch (NotFoundException&) {}
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -5193,6 +5417,14 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testEnumConvertsAsUnderlyingType);
 	CppUnit_addTest(pSuite, VarTest, testLongDouble);
 	CppUnit_addTest(pSuite, VarTest, testNumericConversionBoundaries);
+	CppUnit_addTest(pSuite, VarTest, testConstElementAccessDoesNotInsert);
+	CppUnit_addTest(pSuite, VarTest, testConstElementAccessFromThreads);
+	CppUnit_addTest(pSuite, VarTest, testStructIterationYieldsMembersInKeyOrder);
+	CppUnit_addTest(pSuite, VarTest, testIteratorArithmeticAtEnd);
+	CppUnit_addTest(pSuite, VarTest, testListIteratorMovesInBothDirections);
+	CppUnit_addTest(pSuite, VarTest, testIteratorIsRandomAccessRange);
+	CppUnit_addTest(pSuite, VarTest, testElementAccessOnNonContainerThrows);
+	CppUnit_addTest(pSuite, VarTest, testPairElementAccessByName);
 
 	return pSuite;
 }

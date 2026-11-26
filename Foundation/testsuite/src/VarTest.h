@@ -139,6 +139,14 @@ public:
 	void testEnumConvertsAsUnderlyingType();
 	void testLongDouble();
 	void testNumericConversionBoundaries();
+	void testConstElementAccessDoesNotInsert();
+	void testConstElementAccessFromThreads();
+	void testStructIterationYieldsMembersInKeyOrder();
+	void testIteratorArithmeticAtEnd();
+	void testListIteratorMovesInBothDirections();
+	void testIteratorIsRandomAccessRange();
+	void testElementAccessOnNonContainerThrows();
+	void testPairElementAccessByName();
 
 	void setUp();
 	void tearDown();
@@ -146,7 +154,6 @@ public:
 
 private:
 	void testGetIdxMustThrow(Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n);
-	void testGetIdxNoThrow(Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n);
 	template<typename T>
 	void testGetIdx(const Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n, const T& expectedResult)
 	{

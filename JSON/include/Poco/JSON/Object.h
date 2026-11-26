@@ -31,6 +31,8 @@
 #include <deque>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <utility>
 
 
@@ -127,15 +129,28 @@ public:
 
 	[[nodiscard]] Iterator begin();
 		/// Returns begin iterator for values.
+		/// Marks the cached conversions as stale, like mutableValue().
 
 	[[nodiscard]] ConstIterator begin() const;
 		/// Returns const begin iterator for values.
 
 	[[nodiscard]] Iterator end();
 		/// Returns end iterator for values.
+		/// Marks the cached conversions as stale, like mutableValue().
 
 	[[nodiscard]] ConstIterator end() const;
 		/// Returns const end iterator for values.
+
+	[[nodiscard]] ConstIterator find(const std::string& key) const;
+		/// Returns a const iterator to the property with the given key,
+		/// or end() if there is none.
+
+	[[nodiscard]] Dynamic::Var& mutableValue(ConstIterator it);
+		/// Returns the value of the property at it, which must not be end(),
+		/// for writing and marks the cached Poco::DynamicStruct and
+		/// Poco::OrderedDynamicStruct conversions as stale, so that the next
+		/// conversion rebuilds them. A write through a reference that is kept
+		/// across a later conversion is not seen by that conversion.
 
 	[[nodiscard]] Dynamic::Var get(const std::string& key) const;
 		/// Retrieves a property. An empty value is
@@ -410,6 +425,8 @@ inline bool Object::getLowercaseHex() const
 
 inline Object::Iterator Object::begin()
 {
+	_structModified = true;
+	_ordStructModified = true;
 	return _values.begin();
 }
 
@@ -422,6 +439,8 @@ inline Object::ConstIterator Object::begin() const
 
 inline Object::Iterator Object::end()
 {
+	_structModified = true;
+	_ordStructModified = true;
 	return _values.end();
 }
 
@@ -429,6 +448,21 @@ inline Object::Iterator Object::end()
 inline Object::ConstIterator Object::end() const
 {
 	return _values.end();
+}
+
+
+inline Object::ConstIterator Object::find(const std::string& key) const
+{
+	return _values.find(key);
+}
+
+
+inline Dynamic::Var& Object::mutableValue(ConstIterator it)
+{
+	_structModified = true;
+	_ordStructModified = true;
+	// Erasing the empty range at it returns it as an Iterator.
+	return _values.erase(it, it)->second;
 }
 
 
@@ -674,7 +708,57 @@ public:
 		return false;
 	}
 
+	[[nodiscard]] std::size_t size() const override
+	{
+		return _val.isNull() ? 0 : _val->size();
+	}
+
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::string_view name) override
+	{
+		// Looked up first, so that a null pointer gives NotFoundException like the const overload.
+		const auto it = property(name);
+		return _val->mutableValue(it);
+	}
+
+	[[nodiscard]] const Var& at(std::string_view name) const override
+	{
+		return property(name)->second;
+	}
+
+	void moveCursor(Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		if (_val.isNull())
+			VarHolder::moveCursor(cursor, position);
+		else
+			Impl::moveCursor(*_val, cursor, position);
+	}
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		if (_val.isNull() || position >= _val->size()) return nullptr;
+		return &Impl::cursorIterator(*_val, cursor, position)->second;
+	}
+
+	[[nodiscard]] Var* element(const Impl::ElementCursor& cursor, std::size_t position) override
+	{
+		if (_val.isNull() || position >= _val->size()) return nullptr;
+		return &_val->mutableValue(Impl::cursorIterator(*_val, cursor, position));
+	}
+
 private:
+	[[nodiscard]] JSON::Object::ConstIterator property(std::string_view name) const
+	{
+		const std::string key(name);
+		if (!_val.isNull())
+		{
+			const auto it = _val->find(key);
+			if (it != _val->end()) return it;
+		}
+		throw NotFoundException(key);
+	}
+
 	JSON::Object::Ptr _val;
 };
 
@@ -824,7 +908,48 @@ public:
 		return false;
 	}
 
+	[[nodiscard]] std::size_t size() const override
+	{
+		return _val.size();
+	}
+
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::string_view name) override
+	{
+		return _val.mutableValue(property(name));
+	}
+
+	[[nodiscard]] const Var& at(std::string_view name) const override
+	{
+		return property(name)->second;
+	}
+
+	void moveCursor(Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		Impl::moveCursor(_val, cursor, position);
+	}
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		return (position < _val.size()) ? &Impl::cursorIterator(_val, cursor, position)->second : nullptr;
+	}
+
+	[[nodiscard]] Var* element(const Impl::ElementCursor& cursor, std::size_t position) override
+	{
+		return (position < _val.size()) ? &_val.mutableValue(Impl::cursorIterator(_val, cursor, position)) : nullptr;
+	}
+
 private:
+	[[nodiscard]] JSON::Object::ConstIterator property(std::string_view name) const
+	{
+		const std::string key(name);
+		const auto it = _val.find(key);
+		if (it != _val.end()) return it;
+
+		throw NotFoundException(key);
+	}
+
 	JSON::Object _val;
 };
 

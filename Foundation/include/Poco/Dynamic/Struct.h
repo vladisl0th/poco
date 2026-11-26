@@ -26,6 +26,7 @@
 #include "Poco/OrderedSet.h"
 #include <map>
 #include <set>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -502,14 +503,48 @@ public:
 		return _val.size();
 	}
 
-	[[nodiscard]] Var& operator [] (const KeyType& name)
+	[[nodiscard]] Var& at(std::size_t index) override
 	{
-		return _val[name];
+		if constexpr (std::is_same_v<KeyType, int>)
+			return _val[static_cast<int>(index)];
+		else
+			return VarHolder::at(index);
 	}
 
-	[[nodiscard]] const Var& operator [] (const KeyType& name) const
+	[[nodiscard]] const Var& at(std::size_t index) const override
 	{
-		return _val[name];
+		if constexpr (std::is_same_v<KeyType, int>)
+			return _val[static_cast<int>(index)];
+		else
+			return VarHolder::at(index);
+	}
+
+	[[nodiscard]] Var& at(std::string_view name) override
+	{
+		if constexpr (std::is_same_v<KeyType, std::string>)
+			return _val[std::string(name)];
+		else
+			return VarHolder::at(name);
+	}
+
+	[[nodiscard]] const Var& at(std::string_view name) const override
+	{
+		if constexpr (std::is_same_v<KeyType, std::string>)
+			return _val[std::string(name)];
+		else
+			return VarHolder::at(name);
+	}
+
+	void moveCursor(Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		Impl::moveCursor(_val, cursor, position);
+	}
+
+	using VarHolder::element;
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		return (position < _val.size()) ? &Impl::cursorIterator(_val, cursor, position)->second : nullptr;
 	}
 
 private:

@@ -21,6 +21,8 @@
 #include "Poco/Foundation.h"
 #include "Poco/Dynamic/Var.h"
 #include "Poco/Dynamic/VarHolder.h"
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -242,6 +244,24 @@ public:
 	[[nodiscard]] bool isString() const override
 	{
 		return false;
+	}
+
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::string_view name) override
+	{
+		return const_cast<Var&>(std::as_const(*this).at(name));
+	}
+
+	[[nodiscard]] const Var& at(std::string_view name) const override
+	{
+		if constexpr (std::is_same_v<K, std::string>)
+		{
+			if (name == _val.first()) return _val.second();
+
+			throw NotFoundException(std::string(name));
+		}
+		else return VarHolder::at(name);
 	}
 
 private:

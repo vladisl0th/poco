@@ -24,6 +24,7 @@
 #include "Poco/ValueTypeId.h"
 #include <vector>
 #include <sstream>
+#include <cstddef>
 #include <utility>
 
 
@@ -125,6 +126,14 @@ public:
 	[[nodiscard]] Dynamic::Var get(unsigned int index) const;
 		/// Retrieves the element at the given index.
 		/// Will return an empty value when the element doesn't exist.
+
+	[[nodiscard]] Dynamic::Var& mutableValue(std::size_t index);
+		/// Returns the element at the given index for writing and marks the
+		/// cached Poco::Dynamic::Array conversion as stale, so that the next
+		/// conversion rebuilds it. A write through a reference that is kept
+		/// across a later conversion is not seen by that conversion.
+		///
+		/// Throws RangeException if the element doesn't exist.
 
 	[[nodiscard]] Array::Ptr getArray(unsigned int index) const;
 		/// Retrieves an array. When the element is not
@@ -290,6 +299,15 @@ inline std::size_t Array::size() const
 inline bool Array::empty() const
 {
 	return _values.empty();
+}
+
+
+inline Dynamic::Var& Array::mutableValue(std::size_t index)
+{
+	if (index >= _values.size()) throw RangeException("Array index out of range");
+
+	_modified = true;
+	return _values[index];
 }
 
 
@@ -501,6 +519,37 @@ public:
 		return false;
 	}
 
+	[[nodiscard]] std::size_t size() const override
+	{
+		return _val.isNull() ? 0 : _val->size();
+	}
+
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::size_t index) override
+	{
+		if (_val.isNull()) throw RangeException("Array index out of range");
+
+		return _val->mutableValue(index);
+	}
+
+	[[nodiscard]] const Var& at(std::size_t index) const override
+	{
+		if (!_val.isNull() && index < _val->size()) return _val->begin()[static_cast<std::ptrdiff_t>(index)];
+
+		throw RangeException("Array index out of range");
+	}
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) const override
+	{
+		return (!_val.isNull() && position < _val->size()) ? &_val->begin()[static_cast<std::ptrdiff_t>(position)] : nullptr;
+	}
+
+	[[nodiscard]] Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) override
+	{
+		return (!_val.isNull() && position < _val->size()) ? &_val->mutableValue(position) : nullptr;
+	}
+
 private:
 	JSON::Array::Ptr _val;
 };
@@ -649,6 +698,35 @@ public:
 	bool isString() const override
 	{
 		return false;
+	}
+
+	[[nodiscard]] std::size_t size() const override
+	{
+		return _val.size();
+	}
+
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::size_t index) override
+	{
+		return _val.mutableValue(index);
+	}
+
+	[[nodiscard]] const Var& at(std::size_t index) const override
+	{
+		if (index < _val.size()) return _val.begin()[static_cast<std::ptrdiff_t>(index)];
+
+		throw RangeException("Array index out of range");
+	}
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) const override
+	{
+		return (position < _val.size()) ? &_val.begin()[static_cast<std::ptrdiff_t>(position)] : nullptr;
+	}
+
+	[[nodiscard]] Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) override
+	{
+		return (position < _val.size()) ? &_val.mutableValue(position) : nullptr;
 	}
 
 private:

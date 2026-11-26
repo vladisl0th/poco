@@ -29,6 +29,7 @@
 #include <typeinfo>
 #include <map>
 #include <set>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -102,8 +103,8 @@ class Foundation_API Var
 {
 public:
 	using Ptr = SharedPtr<Var>;
-	using Iterator = Poco::Dynamic::VarIterator;
-	using ConstIterator = const VarIterator;
+	using Iterator = VarIterator;
+	using ConstIterator = ConstVarIterator;
 
 	Var();
 		/// Creates an empty Var.
@@ -139,16 +140,20 @@ public:
 		/// Swaps the content of the this Var with the other Var.
 
 	[[nodiscard]] ConstIterator begin() const;
-		/// Returns the const Var iterator.
+		/// Returns the const iterator at the first element (see BasicVarIterator).
+		/// Throws InvalidAccessException if the Var is empty.
 
 	[[nodiscard]] ConstIterator end() const;
-		/// Returns the const Var iterator.
+		/// Returns the const iterator at the end.
+		/// Throws InvalidAccessException if the Var is empty.
 
 	[[nodiscard]] Iterator begin();
-		/// Returns the Var iterator.
+		/// Returns the iterator at the first element (see BasicVarIterator).
+		/// Throws InvalidAccessException if the Var is empty.
 
 	[[nodiscard]] Iterator end();
-		/// Returns the Var iterator.
+		/// Returns the iterator at the end.
+		/// Throws InvalidAccessException if the Var is empty.
 
 	template <typename T>
 	void convert(T& val) const
@@ -524,23 +529,39 @@ public:
 
 	template <typename T>
 	[[nodiscard]] Var& operator [] (const T& n)
+		/// Returns the element at the index n of an array or the member with the key n
+		/// of a struct, which is inserted if it is missing; n is an integer, or a name
+		/// (const char*, std::string_view) of a struct with string keys.
+		///
+		/// Throws InvalidAccessException if the Var is empty or not such a container,
+		/// RangeException if an index is out of the range of an array.
 	{
 		return getAt(n);
 	}
 
 	template <typename T>
 	[[nodiscard]] const Var& operator [] (const T& n) const
+		/// Returns the element at the index n of an array or the member with the key n
+		/// of a struct, which is not inserted if it is missing.
+		///
+		/// Throws InvalidAccessException if the Var is empty or not such a container,
+		/// RangeException if an index is out of the range of an array,
+		/// NotFoundException if the struct has no such member.
 	{
-		return const_cast<Var*>(this)->getAt(n);
+		return getAt(n);
 	}
 
 	[[nodiscard]] Var& operator [] (const std::string& name);
-		/// Index operator by name, only use on Vars where isStruct
-		/// returns true! In all other cases InvalidAccessException is thrown.
+		/// Returns the member with the given name of a struct, which is inserted
+		/// if it is missing.
+		///
+		/// Throws InvalidAccessException if the Var is empty or not a struct with string keys.
 
 	[[nodiscard]] const Var& operator [] (const std::string& name) const;
-		/// Index operator by name, only use on Vars where isStruct
-		/// returns true! In all other cases InvalidAccessException is thrown.
+		/// Returns the member with the given name of a struct.
+		///
+		/// Throws InvalidAccessException if the Var is empty or not a struct with string keys,
+		/// NotFoundException if the struct has no such member.
 
 	[[nodiscard]] const std::type_info& type() const;
 		/// Returns the type information of the stored content.
@@ -615,7 +636,9 @@ private:
 		/// Bounds the recursion of parse() so that nested input cannot exhaust the stack.
 
 	[[nodiscard]] Var& getAt(std::size_t n);
-	[[nodiscard]] Var& getAt(const std::string& n);
+	[[nodiscard]] const Var& getAt(std::size_t n) const;
+	[[nodiscard]] Var& getAt(std::string_view name);
+	[[nodiscard]] const Var& getAt(std::string_view name) const;
 
 	[[nodiscard]] static Var parse(const std::string& val, std::string::size_type& pos, std::size_t depth);
 		/// Parses the string which must be in JSON format.
@@ -682,12 +705,6 @@ private:
 		}
 	}
 
-	template <typename T, typename N>
-	[[nodiscard]] Var& structIndexOperator(T* pStr, N n) const
-	{
-		return pStr->operator[](n);
-	}
-
 	[[nodiscard]] VarHolder* content() const
 	{
 		return _placeholder.content();
@@ -736,6 +753,8 @@ private:
 	}
 
 	Placeholder<VarHolder> _placeholder;
+
+	friend class Impl::VarPosition;
 };
 
 
@@ -805,23 +824,19 @@ inline std::string Var::typeName(bool demangle) const
 
 inline Var::ConstIterator Var::begin() const
 {
-	if (size() == 0) return {const_cast<Var*>(this), true};
-
-	return {const_cast<Var*>(this), false};
+	return {this, false};
 }
 
 
 inline Var::ConstIterator Var::end() const
 {
-	return {const_cast<Var*>(this), true};
+	return {this, true};
 }
 
 
 inline Var::Iterator Var::begin()
 {
-	if (size() == 0) return {const_cast<Var*>(this), true};
-
-	return {const_cast<Var*>(this), false};
+	return {this, false};
 }
 
 
@@ -831,15 +846,47 @@ inline Var::Iterator Var::end()
 }
 
 
+inline Var& Var::getAt(std::size_t n)
+{
+	VarHolder* pHolder = content();
+	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	return pHolder->at(n);
+}
+
+
+inline const Var& Var::getAt(std::size_t n) const
+{
+	const VarHolder* pHolder = content();
+	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	return pHolder->at(n);
+}
+
+
+inline Var& Var::getAt(std::string_view name)
+{
+	VarHolder* pHolder = content();
+	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	return pHolder->at(name);
+}
+
+
+inline const Var& Var::getAt(std::string_view name) const
+{
+	const VarHolder* pHolder = content();
+	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	return pHolder->at(name);
+}
+
+
 inline Var& Var::operator [] (const std::string& name)
 {
-	return getAt(name);
+	return getAt(std::string_view(name));
 }
 
 
 inline const Var& Var::operator [] (const std::string& name) const
 {
-	return const_cast<Var*>(this)->getAt(name);
+	return getAt(std::string_view(name));
 }
 
 

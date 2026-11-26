@@ -933,6 +933,8 @@ export namespace Poco {
 	}
 
 	namespace Dynamic {
+		using Poco::Dynamic::BasicVarIterator;
+		using Poco::Dynamic::ConstVarIterator;
 		using Poco::Dynamic::Pair;
 		using Poco::Dynamic::Struct;
 		using Poco::Dynamic::Var;

@@ -14,161 +14,90 @@
 
 #include "Poco/Dynamic/VarIterator.h"
 #include "Poco/Dynamic/Var.h"
+#include "Poco/Exception.h"
+#include <cstddef>
 
 
-namespace Poco::Dynamic {
+namespace Poco::Dynamic::Impl {
 
 
-VarIterator::VarIterator(Var* pVar, bool positionEnd):
-	_pVar(pVar),
-	_position(positionEnd ? POSITION_END : 0)
+namespace {
+
+
+template <typename V, typename H>
+V& elementAt(V& var, H& varHolder, const ElementCursor& cursor, std::size_t position)
 {
-	if (!_pVar || _pVar->isEmpty()) throw InvalidAccessException("Cannot create iterator on empty Var");
+	auto* pElement = varHolder.element(cursor, position);
+	if (pElement != nullptr) return *pElement;
+
+	if (position == 0 && !var.isString()) return var;
+
+	throw RangeException("Index out of bounds.");
 }
 
 
-VarIterator::VarIterator(const VarIterator& other):
-	_pVar(other._pVar),
-	_position(other._position)
+} // namespace
+
+
+VarPosition::VarPosition(const Var* pVar, bool positionEnd):
+	_pVar(pVar)
 {
+	if (_pVar == nullptr || _pVar->isEmpty()) throw InvalidAccessException("Cannot create iterator on empty Var");
+
+	if (positionEnd || _pVar->size() == 0) _position = POSITION_END;
 }
 
 
-VarIterator::VarIterator(VarIterator&& other) noexcept:
-	_pVar(std::move(other._pVar)),
-	_position(std::move(other._position))
+const Var& VarPosition::element() const
 {
+	if (_position == POSITION_END) throw InvalidAccessException("End of iterator reached.");
+
+	const VarHolder& varHolder = holder();
+	return elementAt(*_pVar, varHolder, _cursor, _position);
 }
 
 
-VarIterator::~VarIterator()
+Var& VarPosition::mutableElement() const
 {
+	if (_position == POSITION_END) throw InvalidAccessException("End of iterator reached.");
+
+	VarHolder& varHolder = holder();
+	// Only a VarIterator calls this, and it is created from a non-const Var.
+	return elementAt(const_cast<Var&>(*_pVar), varHolder, _cursor, _position);
 }
 
 
-VarIterator& VarIterator::operator = (const VarIterator& other)
+void VarPosition::advance(std::ptrdiff_t n)
 {
-	VarIterator tmp(other);
-	swap(tmp);
-	return *this;
+	const VarHolder& varHolder = holder();
+	const auto size = static_cast<std::ptrdiff_t>(varHolder.size());
+	const std::ptrdiff_t current = (_position == POSITION_END) ? size : static_cast<std::ptrdiff_t>(_position);
+	if (n > size - current) throw RangeException("End of iterator reached.");
+	if (n < -current) throw RangeException("Beginning of iterator reached.");
+
+	const std::ptrdiff_t target = current + n;
+	if (_cursor.state != ElementCursor::State::POSITION) varHolder.moveCursor(_cursor, static_cast<std::size_t>(target));
+	_position = (target == size) ? POSITION_END : static_cast<std::size_t>(target);
 }
 
 
-VarIterator& VarIterator::operator = (VarIterator&& other) noexcept
+std::ptrdiff_t VarPosition::distance(const VarPosition& other) const
 {
-	_pVar = std::move(other._pVar);
-	_position = std::move(other._position);
-	return *this;
+	if (_position == other._position) return 0;
+
+	const std::size_t size = (_position == POSITION_END || other._position == POSITION_END) ? holder().size() : 0;
+	const std::size_t position = (_position == POSITION_END) ? size : _position;
+	const std::size_t otherPosition = (other._position == POSITION_END) ? size : other._position;
+	return static_cast<std::ptrdiff_t>(position) - static_cast<std::ptrdiff_t>(otherPosition);
 }
 
 
-void VarIterator::swap(VarIterator& other) noexcept
+VarHolder& VarPosition::holder() const
 {
-	using std::swap;
-
-	swap(_pVar, other._pVar);
-	swap(_position, other._position);
+	VarHolder* pHolder = (_pVar != nullptr) ? _pVar->content() : nullptr;
+	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	return *pHolder;
 }
 
 
-void VarIterator::increment() const
-{
-	if (POSITION_END == _position)
-		throw RangeException("End of iterator reached.");
-	else if (_position < _pVar->size() - 1)
-		++_position;
-	else
-		_position = POSITION_END;
-}
-
-
-void VarIterator::decrement() const
-{
-	if (0 == _position)
-		throw RangeException("Beginning of iterator reached.");
-	else if (POSITION_END == _position)
-		_position = _pVar->size() - 1;
-	else
-		--_position;
-}
-
-
-void VarIterator::setPosition(std::size_t pos) const
-{
-	if (_position == pos) return;
-
-	if (pos < _pVar->size())
-		_position = pos;
-	else if (pos == _pVar->size())
-		_position = POSITION_END;
-	else
-		throw RangeException("Invalid position argument.");
-}
-
-
-Var& VarIterator::operator * () const
-{
-	if (POSITION_END == _position)
-		throw InvalidAccessException("End of iterator reached.");
-
-	return _pVar->operator[](_position);
-}
-
-
-Var* VarIterator::operator -> () const
-{
-	if (POSITION_END == _position)
-		throw InvalidAccessException("End of iterator reached.");
-
-	return &_pVar->operator[](_position);
-}
-
-
-const VarIterator& VarIterator::operator ++ () const
-{
-	increment();
-	return *this;
-}
-
-
-VarIterator VarIterator::operator ++ (int) const
-{
-	VarIterator old(*this);
-	increment();
-	return old;
-}
-
-
-const VarIterator& VarIterator::operator -- () const
-{
-	decrement();
-	return *this;
-}
-
-
-VarIterator VarIterator::operator -- (int) const
-{
-	VarIterator old(*this);
-	decrement();
-	return old;
-}
-
-
-VarIterator VarIterator::operator + (std::size_t diff) const
-{
-	VarIterator ri(*this);
-	ri.setPosition(_position + diff);
-	return ri;
-}
-
-
-VarIterator VarIterator::operator - (std::size_t diff) const
-{
-	if (diff > _position) throw RangeException("Invalid position argument.");
-	VarIterator ri(*this);
-	ri.setPosition(_position - diff);
-	return ri;
-}
-
-
-} // namespace Poco::Dynamic
+} // namespace Poco::Dynamic::Impl

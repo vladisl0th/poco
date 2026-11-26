@@ -46,7 +46,12 @@
 #include <limits>
 #include <cmath>
 #include <cstdint>
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 
 
@@ -318,6 +323,91 @@ template <typename T>
 }
 
 
+struct ElementCursor
+	/// The position of an iterator over the elements of a Var (see VarHolder::moveCursor()).
+	/// For a container without access by position in constant time, it also keeps
+	/// the container's iterator, so that stepping through the container takes constant time.
+{
+	enum class State: unsigned char
+	{
+		UNSET,    /// VarHolder::moveCursor() has not been called yet.
+		POSITION, /// The position is enough to access the element.
+		ITERATOR  /// iterator holds the container's const_iterator at position.
+	};
+
+	static constexpr std::size_t ITERATOR_SIZE = 2 * sizeof(void*);
+		/// The size of the largest container iterator that the cursor keeps.
+
+	State state = State::UNSET;
+	std::size_t position = 0;
+	std::array<std::byte, ITERATOR_SIZE> iterator{};
+};
+
+
+template <typename It>
+[[nodiscard]] constexpr bool keepsIterator()
+	/// Returns true if an ElementCursor keeps a container iterator of type It: an
+	/// iterator without random access that fits into the cursor and can be copied
+	/// as bytes (debug iterators of some standard libraries cannot).
+{
+	return !std::is_base_of_v<std::random_access_iterator_tag, typename std::iterator_traits<It>::iterator_category> &&
+		std::is_trivially_copyable_v<It> && sizeof(It) <= ElementCursor::ITERATOR_SIZE;
+}
+
+
+template <typename C>
+void moveCursor(const C& container, ElementCursor& cursor, std::size_t position)
+	/// Moves the cursor of an iterator over container to position, which is at most
+	/// the size of the container. Implements VarHolder::moveCursor() for a container.
+{
+	using ConstIterator = decltype(container.begin());
+	if constexpr (keepsIterator<ConstIterator>())
+	{
+		ConstIterator it;
+		if (cursor.state == ElementCursor::State::ITERATOR)
+		{
+			std::memcpy(&it, cursor.iterator.data(), sizeof(it));
+			std::advance(it, static_cast<std::ptrdiff_t>(position) - static_cast<std::ptrdiff_t>(cursor.position));
+		}
+		else if (position <= container.size() / 2)
+		{
+			it = std::next(container.begin(), static_cast<std::ptrdiff_t>(position));
+		}
+		else
+		{
+			it = std::prev(container.end(), static_cast<std::ptrdiff_t>(container.size() - position));
+		}
+		std::memcpy(cursor.iterator.data(), &it, sizeof(it));
+		cursor.state = ElementCursor::State::ITERATOR;
+	}
+	else
+	{
+		cursor.state = ElementCursor::State::POSITION;
+	}
+	cursor.position = position;
+}
+
+
+template <typename C>
+[[nodiscard]] auto cursorIterator(const C& container, const ElementCursor& cursor, std::size_t position)
+	/// Returns the iterator to the element of container at position, which is less
+	/// than the size of the container. Uses the iterator that the cursor keeps
+	/// if it is at position.
+{
+	using ConstIterator = decltype(container.begin());
+	if constexpr (keepsIterator<ConstIterator>())
+	{
+		if (cursor.state == ElementCursor::State::ITERATOR && cursor.position == position)
+		{
+			ConstIterator it;
+			std::memcpy(&it, cursor.iterator.data(), sizeof(it));
+			return it;
+		}
+	}
+	return std::next(container.begin(), static_cast<std::ptrdiff_t>(position));
+}
+
+
 } // namespace Impl
 
 
@@ -342,6 +432,9 @@ class Foundation_API VarHolder
 	/// "static constexpr unsigned char TYPE_ID", in the range of its library
 	/// (see Poco::Impl::JSON_TYPE_ID_BASE), together with
 	/// "using TypeIdHolder = VarHolderImpl;" (see Placeholder::holderTypeId()).
+	///
+	/// A specialization for a container of Var overrides size(), at() and element(),
+	/// and moveCursor() if element() takes linear time.
 	///
 	/// Those conversions that are not implemented shall fail back to this base
 	/// class implementation. All the convert() function overloads in this class
@@ -550,6 +643,56 @@ public:
 
 	[[nodiscard]] virtual std::size_t size() const;
 		/// Returns 1 iff Var is not empty or this function overridden.
+
+	[[nodiscard]] virtual Var& at(std::size_t index);
+		/// Returns the element at index of an array, or the member with the key
+		/// index of a struct with integer keys, which is inserted if it is missing.
+		///
+		/// Throws InvalidAccessException if the value is not such a container,
+		/// RangeException if index is out of the range of an array.
+
+	[[nodiscard]] virtual const Var& at(std::size_t index) const;
+		/// Returns the element at index of an array, or the member with the key
+		/// index of a struct with integer keys.
+		///
+		/// Throws InvalidAccessException if the value is not such a container,
+		/// RangeException if index is out of the range of an array,
+		/// NotFoundException if the struct has no such member.
+
+	[[nodiscard]] virtual Var& at(std::string_view name);
+		/// Returns the member with the given name of a struct with string keys,
+		/// which is inserted if it is missing.
+		///
+		/// Throws InvalidAccessException if the value is not such a struct.
+
+	[[nodiscard]] virtual const Var& at(std::string_view name) const;
+		/// Returns the member with the given name of a struct with string keys.
+		///
+		/// Throws InvalidAccessException if the value is not such a struct,
+		/// NotFoundException if the struct has no such member.
+
+	virtual void moveCursor(Impl::ElementCursor& cursor, std::size_t position) const;
+		/// Moves the cursor of an iterator over the elements (see element()) to
+		/// position, which is at most size(). The default implementation sets the
+		/// position; a container whose element() takes linear time keeps its
+		/// iterator in the cursor (see Impl::moveCursor()).
+
+	[[nodiscard]] virtual const Var* element(const Impl::ElementCursor& cursor, std::size_t position) const;
+		/// Returns the element at position in the iteration order: the elements of
+		/// an array, the member values of a struct in the order of its iterator.
+		/// Uses the cursor if moveCursor() has moved it to position.
+		///
+		/// Returns nullptr if position is not less than size() or the value is not
+		/// a container. The default implementation returns nullptr.
+		///
+		/// Throws InvalidAccessException for a container whose elements are not Var.
+
+	[[nodiscard]] virtual Var* element(const Impl::ElementCursor& cursor, std::size_t position);
+		/// Returns the element at position like the const overload, for writing.
+		///
+		/// The default implementation returns the element of the const overload.
+		/// A container that must know about changes of its elements, for example
+		/// to rebuild a cached conversion, overrides it.
 
 protected:
 	VarHolder() = default;
@@ -838,6 +981,49 @@ inline bool VarHolder::isUUID() const
 inline std::size_t VarHolder::size() const
 {
 	return 1u;
+}
+
+
+inline Var& VarHolder::at(std::size_t /*index*/)
+{
+	throw InvalidAccessException("Not a container.");
+}
+
+
+inline const Var& VarHolder::at(std::size_t /*index*/) const
+{
+	throw InvalidAccessException("Not a container.");
+}
+
+
+inline Var& VarHolder::at(std::string_view /*name*/)
+{
+	throw InvalidAccessException("Not a struct.");
+}
+
+
+inline const Var& VarHolder::at(std::string_view /*name*/) const
+{
+	throw InvalidAccessException("Not a struct.");
+}
+
+
+inline void VarHolder::moveCursor(Impl::ElementCursor& cursor, std::size_t position) const
+{
+	cursor.state = Impl::ElementCursor::State::POSITION;
+	cursor.position = position;
+}
+
+
+inline const Var* VarHolder::element(const Impl::ElementCursor& /*cursor*/, std::size_t /*position*/) const
+{
+	return nullptr;
+}
+
+
+inline Var* VarHolder::element(const Impl::ElementCursor& cursor, std::size_t position)
+{
+	return const_cast<Var*>(std::as_const(*this).element(cursor, position));
 }
 
 
@@ -2005,18 +2191,32 @@ public:
 		return _val.size();
 	}
 
-	T& operator[](typename std::vector<T>::size_type n)
-	{
-		if (n < size()) return _val.operator[](n);
+	using VarHolder::at;
 
-		throw RangeException("List index out of range");
+	[[nodiscard]] Var& at(std::size_t index) override
+	{
+		return const_cast<Var&>(std::as_const(*this).at(index));
 	}
 
-	const T& operator[](typename std::vector<T>::size_type n) const
+	[[nodiscard]] const Var& at(std::size_t index) const override
 	{
-		if (n < size()) return _val.operator[](n);
+		if constexpr (std::is_same_v<T, Var>)
+		{
+			if (index < _val.size()) return _val[index];
 
-		throw RangeException("List index out of range");
+			throw RangeException("List index out of range");
+		}
+		else throw InvalidAccessException("Not a container of Var.");
+	}
+
+	using VarHolder::element;
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) const override
+	{
+		if constexpr (std::is_same_v<T, Var>)
+			return (position < _val.size()) ? &_val[position] : nullptr;
+		else
+			throw InvalidAccessException("Not a container of Var.");
 	}
 
 private:
@@ -2082,28 +2282,37 @@ public:
 		return _val.size();
 	}
 
-	T& operator[](typename std::list<T>::size_type n)
+	using VarHolder::at;
+
+	[[nodiscard]] Var& at(std::size_t index) override
 	{
-		if (n >= size())
-			throw RangeException("List index out of range");
-
-		typename std::list<T>::size_type counter = 0;
-		typename std::list<T>::iterator it = _val.begin();
-		for (; counter < n; ++counter) ++it;
-
-		return *it;
+		return const_cast<Var&>(std::as_const(*this).at(index));
 	}
 
-	const T& operator[](typename std::list<T>::size_type n) const
+	[[nodiscard]] const Var& at(std::size_t index) const override
 	{
-		if (n >= size())
+		if constexpr (std::is_same_v<T, Var>)
+		{
+			if (index < _val.size()) return *std::next(_val.begin(), static_cast<std::ptrdiff_t>(index));
+
 			throw RangeException("List index out of range");
+		}
+		else throw InvalidAccessException("Not a container of Var.");
+	}
 
-		typename std::list<T>::size_type counter = 0;
-		typename std::list<T>::const_iterator it = _val.begin();
-		for (; counter < n; ++counter) ++it;
+	void moveCursor(Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		Impl::moveCursor(_val, cursor, position);
+	}
 
-		return *it;
+	using VarHolder::element;
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& cursor, std::size_t position) const override
+	{
+		if constexpr (std::is_same_v<T, Var>)
+			return (position < _val.size()) ? &*Impl::cursorIterator(_val, cursor, position) : nullptr;
+		else
+			throw InvalidAccessException("Not a container of Var.");
 	}
 
 private:
@@ -2169,18 +2378,32 @@ public:
 		return _val.size();
 	}
 
-	T& operator[](typename std::deque<T>::size_type n)
-	{
-		if (n < size()) return _val.operator[](n);
+	using VarHolder::at;
 
-		throw RangeException("List index out of range");
+	[[nodiscard]] Var& at(std::size_t index) override
+	{
+		return const_cast<Var&>(std::as_const(*this).at(index));
 	}
 
-	const T& operator[](typename std::deque<T>::size_type n) const
+	[[nodiscard]] const Var& at(std::size_t index) const override
 	{
-		if (n < size()) return _val.operator[](n);
+		if constexpr (std::is_same_v<T, Var>)
+		{
+			if (index < _val.size()) return _val[index];
 
-		throw RangeException("List index out of range");
+			throw RangeException("List index out of range");
+		}
+		else throw InvalidAccessException("Not a container of Var.");
+	}
+
+	using VarHolder::element;
+
+	[[nodiscard]] const Var* element(const Impl::ElementCursor& /*cursor*/, std::size_t position) const override
+	{
+		if constexpr (std::is_same_v<T, Var>)
+			return (position < _val.size()) ? &_val[position] : nullptr;
+		else
+			throw InvalidAccessException("Not a container of Var.");
 	}
 
 private:

@@ -23,10 +23,13 @@
 #include "Poco/Dynamic/Struct.h"
 #include "Poco/Exception.h"
 #include "Poco/DateTime.h"
+#include "Poco/Exception.h"
 #include <set>
 #include <iostream>
 #include <exception>
+#include <iterator>
 #include <thread>
+#include <utility>
 #include <vector>
 
 
@@ -3096,6 +3099,127 @@ void JSONTest::testArrayVarIsArray()
 }
 
 
+void JSONTest::testArrayVarElementAccess()
+{
+	Parser parser;
+	Var result = parser.parse("[1, 2, 3]");
+	assertEqual (3, result.size());
+	assertTrue (result[1] == 2);
+	try { (void) std::as_const(result)[3]; fail("must throw"); }
+	catch (Poco::RangeException&) {}
+
+	std::vector<int> values;
+	for (const Var& element: std::as_const(result)) values.push_back(element.convert<int>());
+	assertTrue (values == std::vector<int>({1, 2, 3}));
+
+	const Var byValue(*result.extract<Poco::JSON::Array::Ptr>());
+	assertEqual (3, byValue.size());
+	assertTrue (byValue[2] == 3);
+	assertTrue (*(byValue.end() - 1) == 3);
+}
+
+
+void JSONTest::testObjectVarElementAccess()
+{
+	Parser parser;
+	Var result = parser.parse(R"({"b": 2, "a": 1, "c": [3]})");
+	assertEqual (3, result.size());
+	assertTrue (result["a"] == 1);
+	assertTrue (result["c"][0] == 3);
+	try { (void) result["missing"]; fail("must throw"); }
+	catch (Poco::NotFoundException&) {}
+	try { (void) std::as_const(result)["missing"]; fail("must throw"); }
+	catch (Poco::NotFoundException&) {}
+	assertEqual (3, result.size());
+
+	std::vector<std::string> values;
+	for (const Var& member: std::as_const(result)) values.push_back(member.toString());
+	assertTrue (values == std::vector<std::string>({"1", "2", "[3]"}));
+
+	const Var byValue(*result.extract<Object::Ptr>());
+	assertTrue (byValue["b"] == 2);
+	assertTrue (*(byValue.end() - 1) == result["c"]);
+}
+
+
+void JSONTest::testObjectFind()
+{
+	Object object;
+	object.set("a", 1);
+	assertTrue (object.find("a") != object.end());
+	assertTrue (object.find("a")->second == 1);
+	assertTrue (object.find("b") == object.end());
+}
+
+
+void JSONTest::testArrayVarWriteUpdatesConversion()
+{
+	Poco::JSON::Array::Ptr pArray = new Poco::JSON::Array;
+	pArray->add(1);
+	pArray->add(2);
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(*pArray)[0] == 1);
+
+	Var byPointer(pArray);
+	byPointer[0] = 7;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(*pArray)[0] == 7);
+	for (Var& element: byPointer) element = 9;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(*pArray)[1] == 9);
+
+	Var byValue(*pArray);
+	const auto& array = byValue.extract<Poco::JSON::Array>();
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(array)[0] == 9);
+	byValue[0] = 3;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(array)[0] == 3);
+	for (Var& element: byValue) element = 4;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(array)[1] == 4);
+}
+
+
+void JSONTest::testObjectVarWriteUpdatesConversion()
+{
+	Object::Ptr pObject = new Object;
+	pObject->set("k", 1);
+	assertTrue (static_cast<const Poco::DynamicStruct&>(*pObject)["k"] == 1);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(*pObject)["k"] == 1);
+
+	Var byPointer(pObject);
+	byPointer["k"] = 5;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(*pObject)["k"] == 5);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(*pObject)["k"] == 5);
+	for (Var& member: byPointer) member = 6;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(*pObject)["k"] == 6);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(*pObject)["k"] == 6);
+
+	Var byValue(*pObject);
+	const auto& object = byValue.extract<Object>();
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 6);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 6);
+	byValue["k"] = 7;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 7);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 7);
+	for (Var& member: byValue) member = 8;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 8);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 8);
+}
+
+
+void JSONTest::testObjectIteratorWriteUpdatesConversion()
+{
+	Object object;
+	object.set("k", 1);
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 1);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 1);
+
+	for (auto& [key, value]: object) value = 2;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 2);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 2);
+
+	std::prev(object.end())->second = 3;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 3);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 3);
+}
+
+
 CppUnit::Test* JSONTest::suite()
 {
 	CppUnit::TestSuite* pSuite = new CppUnit::TestSuite("JSONTest");
@@ -3160,6 +3284,12 @@ CppUnit::Test* JSONTest::suite()
 	CppUnit_addTest(pSuite, JSONTest, testVarMoveKeepsContent);
 	CppUnit_addTest(pSuite, JSONTest, testVarExtractByTypeId);
 	CppUnit_addTest(pSuite, JSONTest, testArrayVarIsArray);
+	CppUnit_addTest(pSuite, JSONTest, testArrayVarElementAccess);
+	CppUnit_addTest(pSuite, JSONTest, testObjectVarElementAccess);
+	CppUnit_addTest(pSuite, JSONTest, testObjectFind);
+	CppUnit_addTest(pSuite, JSONTest, testArrayVarWriteUpdatesConversion);
+	CppUnit_addTest(pSuite, JSONTest, testObjectVarWriteUpdatesConversion);
+	CppUnit_addTest(pSuite, JSONTest, testObjectIteratorWriteUpdatesConversion);
 
 	return pSuite;
 }
