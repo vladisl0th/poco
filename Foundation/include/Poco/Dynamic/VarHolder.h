@@ -41,6 +41,7 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <functional>
 #include <typeinfo>
 #include <type_traits>
 #include <limits>
@@ -447,8 +448,8 @@ public:
 		long, unsigned long, long long, unsigned long long, float, double, long double,
 		std::string, UTF16String, DateTime, LocalDateTime, Timestamp, UUID,
 		std::vector<Var>, std::list<Var>, std::deque<Var>,
-		Struct<std::string, std::map<std::string, Var>, std::set<std::string>>,
-		Struct<int, std::map<int, Var>, std::set<int>>,
+		Struct<std::string, std::map<std::string, Var, std::less<>>, std::set<std::string, std::less<>>>,
+		Struct<int, std::map<int, Var, std::less<>>, std::set<int, std::less<>>>,
 		Pair<std::string>, Pair<int>>;
 		/// The value types that Var identifies by a type id (see Placeholder::holderTypeId()).
 		/// The ordered Struct types, which cannot be named here, follow them (see Struct.h).

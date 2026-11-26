@@ -147,12 +147,35 @@ public:
 	void testIteratorIsRandomAccessRange();
 	void testElementAccessOnNonContainerThrows();
 	void testPairElementAccessByName();
+	void testStructValueTypeIsContainerValueType();
+	void testStructEraseReturnsNextIterator();
+	void testIntStructLookupNamesKey();
+	void testStructAtThrowsNamingKey();
+	void testStructWithoutTransparentLookupInVar();
+	void testStructHeterogeneousLookup();
+	void testStructInsertMovesValue();
+	void testStructTryEmplaceAndInsertOrAssign();
+	void testStructEraseIf();
+	void testPairToStringIsConst();
+	void testStructAndPairCastMessages();
 
 	void setUp();
 	void tearDown();
 	static CppUnit::Test* suite();
 
 private:
+	template <typename S>
+	void checkEraseReturnsNextIterator();
+	template <typename S>
+	void checkAtThrowsNamingKey();
+	template <typename S>
+	void checkHeterogeneousLookup();
+	template <typename S>
+	void checkInsertMovesValue();
+	template <typename S>
+	void checkTryEmplaceAndInsertOrAssign();
+	template <typename S>
+	void checkEraseIf();
 	void testGetIdxMustThrow(Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n);
 	template<typename T>
 	void testGetIdx(const Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n, const T& expectedResult)

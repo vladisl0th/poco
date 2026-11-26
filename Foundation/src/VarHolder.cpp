@@ -18,7 +18,11 @@
 #include "Poco/JSONString.h"
 #include "Poco/Exception.h"
 #include "Poco/Format.h"
+#include "Poco/OrderedMap.h"
+#include "Poco/OrderedSet.h"
 #include "Poco/Types.h"
+#include <functional>
+#include <string>
 #include <typeinfo>
 
 
@@ -30,7 +34,7 @@ namespace Poco::Dynamic {
 template class Foundation_API Struct<std::string>;
 template class Foundation_API Struct<int>;
 
-template class Foundation_API Struct<std::string, Poco::OrderedMap<std::string, Var>, Poco::OrderedSet<std::string>>;
+template class Foundation_API Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
 template class Foundation_API Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 
 #else
@@ -38,7 +42,7 @@ template class Foundation_API Struct<int, OrderedMap<int, Var>, OrderedSet<int>>
 template class Struct<std::string>;
 template class Struct<int>;
 
-template class Struct<std::string, Poco::OrderedMap<std::string, Var>, Poco::OrderedSet<std::string>>;
+template class Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
 template class Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 
 #endif

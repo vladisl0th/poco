@@ -24,6 +24,7 @@
 #include "Poco/SharedPtr.h"
 #include "Poco/OrderedMap.h"
 #include "Poco/OrderedSet.h"
+#include <functional>
 #include <map>
 #include <set>
 #include <string_view>
@@ -65,19 +66,31 @@ template <typename S, typename I = typename S::ConstIterator>
 }
 
 
-template <typename K, typename M = std::map<K, Var>, typename S = std::set<K>>
+template <typename K, typename M = std::map<K, Var, std::less<>>, typename S = std::set<K, std::less<>>>
 class Struct
 	/// Struct allows to define a named collection of Var objects.
+	///
+	/// Inserting into or erasing from a Struct whose container keeps the
+	/// insertion order (OrderedDynamicStruct) invalidates all references,
+	/// pointers and iterators to its members; with std::map, only those
+	/// to an erased member become invalid. The iterators of such a Struct
+	/// give mutable access to a member's value through value()
+	/// (it.value() = 1), as their pairs are const.
 {
 public:
 	using Data = M;
 	using NameSet = S;
 	using Iterator = typename Data::iterator;
 	using ConstIterator = typename Data::const_iterator;
-	using ValueType = typename Struct<K>::Data::value_type;
-	using SizeType = typename Struct<K>::Data::size_type;
+	using ValueType = typename Data::value_type;
+	using SizeType = typename Data::size_type;
 	using InsRetVal = typename std::pair<typename Struct<K, M, S>::Iterator, bool>;
 	using Ptr = typename Poco::SharedPtr<Struct<K, M, S>>;
+	using LookupKey = std::conditional_t<std::is_same_v<K, std::string> &&
+		requires (const Data& data, std::string_view name) { data.find(name); }, std::string_view, const K&>;
+		/// The key parameter of the lookup functions: std::string_view if the
+		/// container compares string keys with it, so that a lookup by
+		/// std::string_view or const char* creates no std::string.
 
 	Struct(): _data()
 		/// Creates an empty Struct
@@ -122,29 +135,54 @@ public:
 		return _data[name];
 	}
 
-	[[nodiscard]] const Var& operator [] (const K& name) const
+	[[nodiscard]] inline Var& operator [] (K&& name)
+		/// Returns the Var with the given name, creates an entry with the
+		/// moved name if not found.
+	{
+		return _data[std::move(name)];
+	}
+
+	[[nodiscard]] const Var& operator [] (LookupKey name) const
 		/// Returns the Var with the given name, throws a
 		/// NotFoundException if the data member is not found.
+		///
+		/// A name that is not a K, such as a std::string_view, also
+		/// selects this operator on a non-const Struct, which then
+		/// does not insert.
 	{
-		const auto it = find(name);
-		if (it == end()) throw NotFoundException(name);
+		return at(name);
+	}
+
+	[[nodiscard]] Var& at(LookupKey name)
+		/// Returns the Var with the given name without inserting it; throws a
+		/// NotFoundException naming the member if it is not found.
+	{
+		return const_cast<Var&>(std::as_const(*this).at(name));
+	}
+
+	[[nodiscard]] const Var& at(LookupKey name) const
+		/// Returns the Var with the given name, throws a
+		/// NotFoundException naming the member if it is not found.
+	{
+		const auto it = _data.find(name);
+		if (it == _data.end()) throwNotFound(name);
 		return it->second;
 	}
 
-	[[nodiscard]] inline bool contains(const K& name) const
+	[[nodiscard]] inline bool contains(LookupKey name) const
 		/// Returns true if the Struct contains a member with the given name
 	{
-		return find(name) != end();
+		return _data.contains(name);
 	}
 
-	[[nodiscard]] inline Iterator find(const K& name)
+	[[nodiscard]] inline Iterator find(LookupKey name)
 		/// Returns an iterator, pointing to the <name,Var> pair containing
 		/// the element, or it returns end() if the member was not found
 	{
 		return _data.find(name);
 	}
 
-	[[nodiscard]] inline ConstIterator find(const K& name) const
+	[[nodiscard]] inline ConstIterator find(LookupKey name) const
 		/// Returns a const iterator, pointing to the <name,Var> pair containing
 		/// the element, or it returns end() if the member was not found
 	{
@@ -176,16 +214,16 @@ public:
 	}
 
 	template <typename T>
-	inline InsRetVal insert(const K& key, const T& value)
+	inline InsRetVal insert(K key, T&& value)
 		/// Inserts a <name, Var> pair into the Struct,
 		/// returns a pair containing the iterator and a boolean which
 		/// indicates success or not (is true, when insert succeeded, false,
 		/// when already another element was present, in this case Iterator
 		/// points to that other element)
+		///
+		/// An rvalue value is moved into the Struct.
 	{
-		// fix: SunPro C++ is silly ...
-		ValueType valueType(key, value);
-		return insert(valueType);
+		return _data.try_emplace(std::move(key), std::forward<T>(value));
 	}
 
 	inline InsRetVal insert(const ValueType& aPair)
@@ -198,16 +236,51 @@ public:
 		return _data.insert(aPair);
 	}
 
+	inline InsRetVal insert(ValueType&& aPair)
+		/// Moves a <name, Var> pair into the Struct, like insert(const ValueType&).
+	{
+		return _data.insert(std::move(aPair));
+	}
+
+	template <typename... Args>
+	inline InsRetVal tryEmplace(K key, Args&&... args)
+		/// Inserts a member with the given name whose Var is constructed
+		/// from args, if the Struct has no member with that name.
+		/// Returns the iterator to the member with the name and true
+		/// if it was inserted; args are not used if it was not.
+	{
+		return _data.try_emplace(std::move(key), std::forward<Args>(args)...);
+	}
+
+	template <typename T>
+	inline InsRetVal insertOrAssign(K key, T&& value)
+		/// Inserts a member with the given name and value, or assigns
+		/// the value to the existing member with that name.
+		/// Returns the iterator to the member and true if it was inserted.
+	{
+		return _data.insert_or_assign(std::move(key), std::forward<T>(value));
+	}
+
 	inline SizeType erase(const K& key)
 		/// Erases the element if found, returns number of elements deleted
 	{
 		return _data.erase(key);
 	}
 
-	inline void erase(Iterator& it)
-		/// Erases the element at the given position
+	inline Iterator erase(ConstIterator it)
+		/// Erases the element at the given position and returns
+		/// the iterator to the element that followed it.
 	{
-		_data.erase(it);
+		return _data.erase(it);
+	}
+
+	template <typename P>
+	inline SizeType eraseIf(P predicate)
+		/// Erases every element for which predicate(const ValueType&)
+		/// returns true, in one pass, and returns the number of
+		/// elements erased.
+	{
+		return erase_if(_data, std::move(predicate));
 	}
 
 	inline void clear()
@@ -246,14 +319,9 @@ public:
 
 	[[nodiscard]] inline Var getVar(const K& key) const
 		/// Returns the var value of the element with the given name.
-		/// Throws a NotFoundException if the key does not exist.
+		/// Throws a NotFoundException naming the key if the key does not exist.
 	{
-		ConstIterator it = find(key);
-		if (it == end())
-		{
-			throw NotFoundException("Key not found in Struct");
-		}
-		return it->second;
+		return at(key);
 	}
 
 	template <typename DefT = Var>
@@ -296,6 +364,14 @@ private:
 		for (; it != end; ++it) _data.insert(ValueType(it->first, Var(it->second)));
 	}
 
+	[[noreturn]] static void throwNotFound(LookupKey name)
+	{
+		if constexpr (std::is_same_v<K, std::string>)
+			throw NotFoundException(std::string(name));
+		else
+			throw NotFoundException(Var(name).toString());
+	}
+
 	Data _data;
 };
 
@@ -308,7 +384,7 @@ private:
 extern template class Struct<std::string>;
 extern template class Struct<int>;
 
-extern template class Struct<std::string, Poco::OrderedMap<std::string, Var>, Poco::OrderedSet<std::string>>;
+extern template class Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
 extern template class Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 
 #else
@@ -316,7 +392,7 @@ extern template class Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 extern template class Foundation_API Struct<std::string>;
 extern template class Foundation_API Struct<int>;
 
-extern template class Foundation_API Struct<std::string, Poco::OrderedMap<std::string, Var>, Poco::OrderedSet<std::string>>;
+extern template class Foundation_API Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
 extern template class Foundation_API Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
 
 #endif
@@ -327,7 +403,7 @@ namespace Impl {
 
 
 using VarValueTypes = TypeListConcat<VarHolder::ValueTypes, TypeList<
-	Struct<std::string, Poco::OrderedMap<std::string, Var>, Poco::OrderedSet<std::string>>,
+	Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>,
 	Struct<int, OrderedMap<int, Var>, OrderedSet<int>>>>::HeadType;
 	/// VarHolder::ValueTypes followed by the ordered Struct types: the value
 	/// types that Var identifies by a type id.
@@ -335,6 +411,15 @@ using VarValueTypes = TypeListConcat<VarHolder::ValueTypes, TypeList<
 
 static_assert(Poco::Impl::FOUNDATION_TYPE_ID_BASE + VarValueTypes::length <= Poco::Impl::JSON_TYPE_ID_BASE,
 	"the value types of Var must fit into the type id range of Foundation");
+
+
+template <typename M>
+inline constexpr bool IS_ORDERED_MAP = false;
+	/// True for a container that keeps its members in insertion order (OrderedMap).
+
+
+template <typename... Args>
+inline constexpr bool IS_ORDERED_MAP<tsl::ordered_map<Args...>> = true;
 
 
 } // namespace Impl
@@ -348,6 +433,9 @@ public:
 	using MapType = M;
 	using SetType = S;
 	using ValueType = Struct<KeyType, MapType, SetType>;
+
+	static constexpr bool TRANSPARENT_LOOKUP = std::is_same_v<typename ValueType::LookupKey, std::string_view>;
+		/// True if the struct finds members by std::string_view without building a std::string.
 
 	VarHolderImpl(const ValueType& val): _val(val)
 	{
@@ -435,17 +523,17 @@ public:
 
 	void convert(Poco::DateTime&) const override
 	{
-		throw BadCastException("Struct -> Poco::DateTime");
+		throw BadCastException("Cannot cast Struct type to DateTime");
 	}
 
 	void convert(Poco::LocalDateTime&) const override
 	{
-		throw BadCastException("Struct -> Poco::LocalDateTime");
+		throw BadCastException("Cannot cast Struct type to LocalDateTime");
 	}
 
 	void convert(Poco::Timestamp&) const override
 	{
-		throw BadCastException("Struct -> Poco::Timestamp");
+		throw BadCastException("Cannot cast Struct type to Timestamp");
 	}
 
 	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -475,7 +563,7 @@ public:
 
 	[[nodiscard]] bool isOrdered() const override
 	{
-		return std::is_same_v<MapType, Poco::OrderedMap<KeyType, Var>>;
+		return Impl::IS_ORDERED_MAP<MapType>;
 	}
 
 	[[nodiscard]] bool isInteger() const override
@@ -521,7 +609,14 @@ public:
 
 	[[nodiscard]] Var& at(std::string_view name) override
 	{
-		if constexpr (std::is_same_v<KeyType, std::string>)
+		if constexpr (std::is_same_v<KeyType, std::string> && TRANSPARENT_LOOKUP)
+		{
+			// Only a member that must be inserted needs the name as a std::string.
+			// The pairs of an ordered struct's iterator are const, its values are not.
+			if (const auto it = _val.find(name); it != _val.end()) return const_cast<Var&>(it->second);
+			return _val[std::string(name)];
+		}
+		else if constexpr (std::is_same_v<KeyType, std::string>)
 			return _val[std::string(name)];
 		else
 			return VarHolder::at(name);
@@ -529,8 +624,10 @@ public:
 
 	[[nodiscard]] const Var& at(std::string_view name) const override
 	{
-		if constexpr (std::is_same_v<KeyType, std::string>)
-			return _val[std::string(name)];
+		if constexpr (std::is_same_v<KeyType, std::string> && TRANSPARENT_LOOKUP)
+			return _val.at(name);
+		else if constexpr (std::is_same_v<KeyType, std::string>)
+			return _val.at(std::string(name));
 		else
 			return VarHolder::at(name);
 	}
@@ -559,7 +656,7 @@ namespace Poco {
 
 
 using DynamicStruct = Dynamic::Struct<std::string>;
-using OrderedDynamicStruct = Dynamic::Struct<std::string, Poco::OrderedMap<std::string, Dynamic::Var>, Poco::OrderedSet<std::string>>;
+using OrderedDynamicStruct = Dynamic::Struct<std::string, Poco::OrderedMap<std::string, Dynamic::Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
 
 
 } // namespace Poco

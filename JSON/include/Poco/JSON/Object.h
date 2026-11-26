@@ -338,13 +338,13 @@ private:
 				{
 					Object::Ptr pObj = obj->getObject(it->first);
 					S str = makeStructImpl<S>(pObj);
-					ds.insert(it->first, str);
+					ds.insert(it->first, std::move(str));
 				}
 				else if (obj->isArray(it->first))
 				{
 					Array::Ptr pArr = obj->getArray(it->first);
 					std::vector<Poco::Dynamic::Var> v = Poco::JSON::Array::makeArray(pArr);
-					ds.insert(it->first, v);
+					ds.insert(it->first, std::move(v));
 				}
 				else
 					ds.insert(it->first, it->second);
@@ -360,13 +360,13 @@ private:
 				{
 					Object::Ptr pObj = obj->getObject(it->first);
 					S str = makeStructImpl<S>(pObj);
-					ds.insert(it->first, str);
+					ds.insert(it->first, std::move(str));
 				}
 				else if (obj->isArray(it))
 				{
 					Array::Ptr pArr = obj->getArray(it->first);
 					std::vector<Poco::Dynamic::Var> v = Poco::JSON::Array::makeArray(pArr);
-					ds.insert(it->first, v);
+					ds.insert(it->first, std::move(v));
 				}
 				else
 					ds.insert(it->first, it->second);

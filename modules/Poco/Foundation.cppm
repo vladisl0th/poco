@@ -814,6 +814,7 @@ export namespace Poco {
 	using Poco::OrderedSet;
 	using Poco::SiblingsFirstRecursiveDirectoryIterator;
 	using Poco::SimpleRecursiveDirectoryIterator;
+	using Poco::TransparentStringHash;
 	using Poco::UTF16Char;
 	using Poco::UTF16String;
 	using Poco::UTF32Char;

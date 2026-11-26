@@ -47,6 +47,7 @@
 #include <limits>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -56,6 +57,14 @@ using namespace Poco::Dynamic;
 
 
 namespace {
+
+
+std::string messageOf(const Poco::Exception& exc)
+	/// Returns the message of exc without the stack trace that a build with ENABLE_TRACE appends.
+{
+	const std::string& message = exc.message();
+	return message.substr(0, message.find('\n'));
+}
 
 
 class ConvertsToVar
@@ -5299,6 +5308,362 @@ void VarTest::testPairElementAccessByName()
 }
 
 
+void VarTest::testStructValueTypeIsContainerValueType()
+{
+	using Ordered = OrderedDynamicStruct;
+	assertTrue ((std::is_same_v<Ordered::ValueType, std::remove_cvref_t<decltype(*std::declval<Ordered&>().begin())>>));
+	assertTrue ((std::is_same_v<DynamicStruct::ValueType, std::remove_cvref_t<decltype(*std::declval<DynamicStruct&>().begin())>>));
+
+	Ordered ordered;
+	ordered["a"] = 1;
+	const Ordered::ValueType& member = *ordered.begin();
+	assertTrue (&member.second == &ordered.begin()->second);
+	ordered.find("a").value() = 2;
+	assertTrue (ordered["a"] == 2);
+
+	DynamicStruct sorted;
+	sorted["a"] = 1;
+	const DynamicStruct::ValueType& sortedMember = *sorted.begin();
+	assertTrue (&sortedMember.second == &sorted.begin()->second);
+	sorted.find("a")->second = 2;
+	assertTrue (sorted["a"] == 2);
+}
+
+
+template <typename S>
+void VarTest::checkEraseReturnsNextIterator()
+{
+	S s;
+	int i = 0;
+	for (const char* name: {"a", "b", "c", "d", "e", "f"}) s[name] = i++;
+
+	auto it = s.erase(s.find("d"));
+	assertTrue (it != s.end());
+	assertTrue (it->first == "e");
+	assertTrue (it->second == 4);
+	it = s.erase(s.find("f"));
+	assertTrue (it == s.end());
+
+	assertEqual (1, s.erase("a"));
+	assertEqual (0, s.erase("a"));
+	std::vector<std::string> names;
+	std::vector<int> values;
+	for (const auto& [name, value]: s)
+	{
+		names.push_back(name);
+		values.push_back(value.template extract<int>());
+	}
+	assertTrue ((names == std::vector<std::string>{"b", "c", "e"}));
+	assertTrue ((values == std::vector<int>{1, 2, 4}));
+}
+
+
+void VarTest::testStructEraseReturnsNextIterator()
+{
+	checkEraseReturnsNextIterator<DynamicStruct>();
+	checkEraseReturnsNextIterator<OrderedDynamicStruct>();
+}
+
+
+void VarTest::testIntStructLookupNamesKey()
+{
+	const Struct<int> s;
+	try
+	{
+		(void) s[42];
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("42", messageOf(exc));
+		assertEqual (0, exc.code());
+	}
+
+	const Struct<int, OrderedMap<int, Var>, OrderedSet<int>> ordered;
+	try
+	{
+		(void) ordered[-7];
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("-7", messageOf(exc));
+	}
+
+	const Var var(s);
+	try
+	{
+		(void) var[42];
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("42", messageOf(exc));
+	}
+}
+
+
+template <typename S>
+void VarTest::checkAtThrowsNamingKey()
+{
+	S s;
+	s["a"] = 1;
+	s.at("a") = 2;
+	assertTrue (std::as_const(s).at("a") == 2);
+	try
+	{
+		(void) s.at("missing");
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("missing", messageOf(exc));
+	}
+	try
+	{
+		(void) std::as_const(s).at("missing");
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("missing", messageOf(exc));
+	}
+	assertEqual (1, s.size());
+}
+
+
+void VarTest::testStructAtThrowsNamingKey()
+{
+	checkAtThrowsNamingKey<DynamicStruct>();
+	checkAtThrowsNamingKey<OrderedDynamicStruct>();
+
+	Struct<int> intKeys;
+	intKeys[1] = 1;
+	assertTrue (intKeys.at(1) == 1);
+	try
+	{
+		(void) intKeys.at(2);
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("2", messageOf(exc));
+	}
+	try
+	{
+		(void) intKeys.getVar(2);
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("2", messageOf(exc));
+	}
+}
+
+
+void VarTest::testStructWithoutTransparentLookupInVar()
+{
+	using PlainStruct = Struct<std::string, std::map<std::string, Var>, std::set<std::string>>;
+	PlainStruct plain;
+	plain["a"] = 1;
+	Var var(plain);
+	assertTrue (var["a"] == 1);
+	var["b"] = 2;
+	assertTrue (var.extract<PlainStruct>().size() == 2);
+	const Var constVar(plain);
+	assertTrue (constVar["a"] == 1);
+	try
+	{
+		(void) constVar["missing"];
+		fail("must throw");
+	}
+	catch (NotFoundException&)
+	{
+	}
+}
+
+
+template <typename S>
+void VarTest::checkHeterogeneousLookup()
+{
+	S s;
+	s[std::string("first")] = 1;
+	s.insert(std::string("second"), 2);
+
+	const std::string_view text("first,second,third");
+	const std::string_view first = text.substr(0, 5);
+	const std::string_view second = text.substr(6, 6);
+	const std::string_view third = text.substr(13);
+
+	assertTrue (s.contains(first));
+	assertTrue (s.contains("second"));
+	assertFalse (s.contains(third));
+	assertTrue (s.find(second) != s.end());
+	assertTrue (s.find(third) == s.end());
+	assertTrue (std::as_const(s).find("first") != std::as_const(s).end());
+	assertTrue (s.at(second) == 2);
+	assertTrue (std::as_const(s)[first] == 1);
+	assertTrue (std::as_const(s)["second"] == 2);
+	try
+	{
+		(void) std::as_const(s)[third];
+		fail("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("third", messageOf(exc));
+	}
+
+	Var var(s);
+	assertTrue (var[first] == 1);
+	var[third] = 3;
+	assertTrue (std::as_const(var)[third] == 3);
+	assertEqual (3, var.size());
+}
+
+
+void VarTest::testStructHeterogeneousLookup()
+{
+	checkHeterogeneousLookup<DynamicStruct>();
+	checkHeterogeneousLookup<OrderedDynamicStruct>();
+
+	assertTrue (Var(OrderedDynamicStruct()).isOrdered());
+	assertFalse (Var(DynamicStruct()).isOrdered());
+	assertTrue ((Var(Struct<int, OrderedMap<int, Var>, OrderedSet<int>>()).isOrdered()));
+	assertFalse (Var(Struct<int>()).isOrdered());
+}
+
+
+template <typename S>
+void VarTest::checkInsertMovesValue()
+{
+	S s;
+	CopyCounter::resetCopies();
+	s.insert("a", CopyCounter(1));
+	Var value(CopyCounter(2));
+	s.insert("b", std::move(value));
+	S nested;
+	nested.insert("c", CopyCounter(3));
+	s.insert("nested", std::move(nested));
+	assertEqual (0, CopyCounter::copies());
+	assertEqual (1, s["a"].template extract<CopyCounter>().value());
+	assertEqual (2, s["b"].template extract<CopyCounter>().value());
+	assertEqual (3, s["nested"]["c"].template extract<CopyCounter>().value());
+
+	const auto result = s.insert("a", 5);
+	assertFalse (result.second);
+	assertTrue (result.first->first == "a");
+	assertEqual (1, s["a"].template extract<CopyCounter>().value());
+}
+
+
+void VarTest::testStructInsertMovesValue()
+{
+	checkInsertMovesValue<DynamicStruct>();
+	checkInsertMovesValue<OrderedDynamicStruct>();
+}
+
+
+template <typename S>
+void VarTest::checkTryEmplaceAndInsertOrAssign()
+{
+	S s;
+	CopyCounter::resetCopies();
+	auto result = s.tryEmplace("a", CopyCounter(1));
+	assertTrue (result.second);
+	assertTrue (result.first->first == "a");
+	result = s.tryEmplace("a", CopyCounter(2));
+	assertFalse (result.second);
+	assertEqual (1, s["a"].template extract<CopyCounter>().value());
+
+	result = s.insertOrAssign("a", CopyCounter(3));
+	assertFalse (result.second);
+	assertEqual (3, s["a"].template extract<CopyCounter>().value());
+	result = s.insertOrAssign("b", CopyCounter(4));
+	assertTrue (result.second);
+	assertEqual (4, s["b"].template extract<CopyCounter>().value());
+	assertEqual (0, CopyCounter::copies());
+
+	std::string name("c");
+	s[std::move(name)] = 5;
+	assertTrue (s["c"] == 5);
+	assertEqual (3, s.size());
+}
+
+
+void VarTest::testStructTryEmplaceAndInsertOrAssign()
+{
+	checkTryEmplaceAndInsertOrAssign<DynamicStruct>();
+	checkTryEmplaceAndInsertOrAssign<OrderedDynamicStruct>();
+}
+
+
+template <typename S>
+void VarTest::checkEraseIf()
+{
+	S s;
+	int i = 0;
+	for (const char* name: {"f", "e", "d", "c", "b", "a"}) s[name] = i++;
+	const auto erased = s.eraseIf([](const typename S::ValueType& member) { return member.second.template extract<int>() % 2 == 1; });
+	assertEqual (3, erased);
+	assertEqual (3, s.size());
+	assertTrue (s.contains("f"));
+	assertTrue (s.contains("d"));
+	assertTrue (s.contains("b"));
+	assertEqual (0, s.eraseIf([](const typename S::ValueType&) { return false; }));
+}
+
+
+void VarTest::testStructEraseIf()
+{
+	checkEraseIf<DynamicStruct>();
+	checkEraseIf<OrderedDynamicStruct>();
+
+	OrderedDynamicStruct ordered;
+	for (const char* name: {"z", "y", "x", "w"}) ordered[name] = 0;
+	ordered.eraseIf([](const OrderedDynamicStruct::ValueType& member) { return member.first == "y"; });
+	std::vector<std::string> names;
+	for (const auto& member: ordered) names.push_back(member.first);
+	assertTrue ((names == std::vector<std::string>{"z", "x", "w"}));
+}
+
+
+void VarTest::testPairToStringIsConst()
+{
+	const Pair<std::string> pair("key", 1);
+	assertEqual ("{ \"key\": 1 }", pair.toString());
+	const Pair<int> intPair(2, "value");
+	assertEqual ("{ \"2\": \"value\" }", intPair.toString());
+	assertEqual (pair.toString(), Var(pair).convert<std::string>());
+}
+
+
+void VarTest::testStructAndPairCastMessages()
+{
+	const Var pair(Pair<std::string>("key", 1));
+	try
+	{
+		(void) pair.convert<DateTime>();
+		fail("must throw");
+	}
+	catch (BadCastException& exc)
+	{
+		assertEqual ("Cannot cast Pair type to DateTime", messageOf(exc));
+	}
+
+	const Var ds(DynamicStruct{});
+	try
+	{
+		(void) ds.convert<Timestamp>();
+		fail("must throw");
+	}
+	catch (BadCastException& exc)
+	{
+		assertEqual ("Cannot cast Struct type to Timestamp", messageOf(exc));
+	}
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -5425,6 +5790,17 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testIteratorIsRandomAccessRange);
 	CppUnit_addTest(pSuite, VarTest, testElementAccessOnNonContainerThrows);
 	CppUnit_addTest(pSuite, VarTest, testPairElementAccessByName);
+	CppUnit_addTest(pSuite, VarTest, testStructValueTypeIsContainerValueType);
+	CppUnit_addTest(pSuite, VarTest, testStructEraseReturnsNextIterator);
+	CppUnit_addTest(pSuite, VarTest, testIntStructLookupNamesKey);
+	CppUnit_addTest(pSuite, VarTest, testStructAtThrowsNamingKey);
+	CppUnit_addTest(pSuite, VarTest, testStructWithoutTransparentLookupInVar);
+	CppUnit_addTest(pSuite, VarTest, testStructHeterogeneousLookup);
+	CppUnit_addTest(pSuite, VarTest, testStructInsertMovesValue);
+	CppUnit_addTest(pSuite, VarTest, testStructTryEmplaceAndInsertOrAssign);
+	CppUnit_addTest(pSuite, VarTest, testStructEraseIf);
+	CppUnit_addTest(pSuite, VarTest, testPairToStringIsConst);
+	CppUnit_addTest(pSuite, VarTest, testStructAndPairCastMessages);
 
 	return pSuite;
 }

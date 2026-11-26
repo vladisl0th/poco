@@ -463,8 +463,7 @@ Var Var::parseObject(const std::string& val, std::string::size_type& pos, std::s
 		if (val[pos] != ':')
 			throw DataFormatException("Incorrect object, must contain: key : value pairs");
 		++pos; // skip past :
-		Var value = parse(val, pos, depth);
-		aStruct.insert(key, value);
+		aStruct.insert(std::move(key), parse(val, pos, depth));
 		skipWhiteSpace(val, pos);
 		if (val[pos] == ',')
 		{

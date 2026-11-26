@@ -93,10 +93,15 @@ public:
 		return _data.second;
 	}
 
-	[[nodiscard]] std::string toString()
+	[[nodiscard]] std::string toString() const
+		/// Returns the Pair as a JSON object with one member.
 	{
-		std::string str;
-		Var(*this).template convert<std::string>(str);
+		std::string str("{ ");
+		const Var key(_data.first);
+		Impl::appendJSONKey(str, key);
+		str.append(": ");
+		Impl::appendJSONValue(str, _data.second);
+		str.append(" }");
 		return str;
 	}
 
@@ -188,17 +193,17 @@ public:
 
 	void convert(Poco::DateTime&) const override
 	{
-		throw BadCastException("Pair -> Poco::DateTime");
+		throw BadCastException("Cannot cast Pair type to DateTime");
 	}
 
 	void convert(Poco::LocalDateTime&) const override
 	{
-		throw BadCastException("Pair -> Poco::LocalDateTime");
+		throw BadCastException("Cannot cast Pair type to LocalDateTime");
 	}
 
 	void convert(Poco::Timestamp&) const override
 	{
-		throw BadCastException("Pair -> Poco::Timestamp");
+		throw BadCastException("Cannot cast Pair type to Timestamp");
 	}
 
 	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder = nullptr) const override
@@ -272,14 +277,7 @@ private:
 template <typename K>
 void VarHolderImpl<Pair<K>>::convert(std::string& val) const
 {
-	// Serialize in JSON format: equals an object
-	// JSON format definition: { string ':' value } string:value pair n-times, sep. by ','
-	val.append("{ ");
-	const Var key(_val.first());
-	Impl::appendJSONKey(val, key);
-	val.append(": ");
-	Impl::appendJSONValue(val, _val.second());
-	val.append(" }");
+	val.append(_val.toString());
 }
 
 
