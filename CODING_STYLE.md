@@ -1417,6 +1417,8 @@ virtual function that throws in one implementation only is not declared `[[noret
 #### Rule 56
 
 Do not use the preprocessor directive `#define` to obtain more efficient code; instead, use inline functions.
+A function that a measurement shows to stay out of line on a hot path may be marked `POCO_ALWAYS_INLINE` (defined in
+`Poco/Config.h`); it is not used without such a measurement.
 
 #### Rule 57
 

@@ -269,6 +269,17 @@
 // class head; annotate the constructors with POCO_NODISCARD_CTOR instead.
 #define POCO_NODISCARD_CTOR [[nodiscard]]
 
+// Forces inlining of a small function on a hot path that a compiler would
+// otherwise leave out of line (for example when GCC's inline budget of a
+// translation unit is used up).
+#if defined(_MSC_VER)
+	#define POCO_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+	#define POCO_ALWAYS_INLINE [[gnu::always_inline]] inline
+#else
+	#define POCO_ALWAYS_INLINE inline
+#endif
+
 // Uncomment to explicitly disable SQLParser
 // #define POCO_DATA_NO_SQL_PARSER
 

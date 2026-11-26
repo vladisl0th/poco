@@ -21,6 +21,7 @@
 
 #include "Poco/Foundation.h"
 #include "Poco/Bugcheck.h"
+#include "Poco/ValueTypeId.h"
 #include <cstddef>
 #include <new>
 #include <string>
@@ -51,6 +52,15 @@ template <typename C, typename T, typename A>
 inline constexpr bool IS_LEAF_VALUE<std::basic_string<C, T, A>> = true;
 
 
+template <typename V>
+inline constexpr bool IS_STRING = false;
+	/// True for a std::basic_string.
+
+
+template <typename C, typename T, typename A>
+inline constexpr bool IS_STRING<std::basic_string<C, T, A>> = true;
+
+
 } // namespace Impl
 
 
@@ -59,12 +69,11 @@ union Placeholder
 	/// ValueHolder union (used by Poco::Any and Poco::Dynamic::Var for small
 	/// object optimization, when enabled).
 	///
-	/// If Holder<Type> fits into POCO_SMALL_OBJECT_SIZE bytes of storage,
-	/// needs no stronger alignment than std::max_align_t and can be moved
-	/// without an exception, it will be placement-new-allocated into the local buffer
-	/// (i.e. there will be no heap-allocation). The local buffer size is one byte
-	/// larger - [POCO_SMALL_OBJECT_SIZE + 1], additional byte value indicating
-	/// where the object was allocated. See enum Allocation.
+	/// A holder that fits into POCO_SMALL_OBJECT_SIZE bytes, needs no stronger
+	/// alignment than std::max_align_t and can be moved without an exception
+	/// is stored locally, any other holder on the heap (see storesLocally()).
+	/// Two bytes behind the local buffer hold the allocation with its flags
+	/// and the type id.
 	///
 	/// Without small object optimization (POCO_NO_SOO) every content is on
 	/// the heap, no type id is stored, and holdsLeaf() and hasNothrowClone()
@@ -88,20 +97,21 @@ public:
 		setAllocation(Allocation::POCO_ANY_EMPTY);
 	}
 
-	~Placeholder()
+	POCO_ALWAYS_INLINE ~Placeholder()
 	{
 		destruct();
 	}
 
-	void swap(Placeholder& other) noexcept
+	POCO_ALWAYS_INLINE void swap(Placeholder& other) noexcept
 		/// Exchanges the contents, which must not be stored locally.
 	{
 		poco_assert_dbg (!isLocal() && !other.isLocal());
 		std::swap(pHolder, other.pHolder);
-		std::swap(holder[SizeV], other.holder[SizeV]);
+		std::swap(holder[TAG_BYTE], other.holder[TAG_BYTE]);
+		std::swap(holder[TYPE_ID_BYTE], other.holder[TYPE_ID_BYTE]);
 	}
 
-	void erase()
+	POCO_ALWAYS_INLINE void erase()
 	{
 		destruct();
 	}
@@ -121,7 +131,7 @@ public:
 		/// which Impl::IS_LEAF_VALUE is true, so that no Any or Var can
 		/// live inside the content.
 	{
-		return isEmpty() || (holder[SizeV] & LEAF_FLAG) != 0;
+		return isEmpty() || (holder[TAG_BYTE] & LEAF_FLAG) != 0;
 	}
 
 	[[nodiscard]] bool hasNothrowClone() const noexcept
@@ -129,7 +139,46 @@ public:
 		/// locally and its value is nothrow copy constructible, so that
 		/// cloning the content cannot throw.
 	{
-		return isEmpty() || (holder[SizeV] & NOTHROW_CLONE_FLAG) != 0;
+		return isEmpty() || (holder[TAG_BYTE] & NOTHROW_CLONE_FLAG) != 0;
+	}
+
+	[[nodiscard]] bool canTakeCloneOf(const Placeholder& source) const noexcept
+		/// Returns true if a clone of the content of source can replace
+		/// the content without a temporary: source cannot live inside the
+		/// content and the clone cannot throw.
+	{
+		return holdsLeaf() && source.hasNothrowClone();
+	}
+
+	[[nodiscard]] unsigned char typeId() const noexcept
+		/// Returns the type id that emplace() stored with the content (see
+		/// holderTypeId()), or Impl::TYPE_ID_OTHER if the placeholder is empty.
+	{
+		return holder[TYPE_ID_BYTE];
+	}
+
+	[[nodiscard]] bool holdsSameTypeAs(const Placeholder& other) const
+		/// Returns true if both contents have the same type id other than
+		/// Impl::TYPE_ID_OTHER, or if both have the type id Impl::TYPE_ID_OTHER,
+		/// neither placeholder is empty and both contents have the same type().
+	{
+		if (typeId() != Impl::TYPE_ID_OTHER)
+			return typeId() == other.typeId();
+		return other.typeId() == Impl::TYPE_ID_OTHER && !isEmpty() && !other.isEmpty() && content()->type() == other.content()->type();
+	}
+
+	template <typename T, typename V>
+	[[nodiscard]] static constexpr unsigned char holderTypeId() noexcept
+		/// Returns the type id that emplace<T, V>() stores: T::TYPE_ID if T
+		/// declares it with "using TypeIdHolder = T;", otherwise the id of V in
+		/// PlaceholderT::ValueTypes, otherwise Impl::TYPE_ID_OTHER.
+	{
+		if constexpr (requires { T::TYPE_ID; requires std::is_same_v<typename T::TypeIdHolder, T>; })
+			return T::TYPE_ID;
+		else if constexpr (requires { typename PlaceholderT::ValueTypes; })
+			return Impl::TYPE_ID_IN<V, typename PlaceholderT::ValueTypes, Impl::FOUNDATION_TYPE_ID_BASE>;
+		else
+			return Impl::TYPE_ID_OTHER;
 	}
 
 	template <typename T, typename V>
@@ -151,18 +200,18 @@ public:
 		if constexpr (storesLocally<T, V>())
 		{
 			PlaceholderT* pContent = new (holder) T(std::forward<Args>(args)...);
-			setAllocation(Allocation::POCO_ANY_LOCAL, leafFlag<V>() | nothrowCloneFlag<V>());
+			setAllocation(Allocation::POCO_ANY_LOCAL, leafFlag<V>() | nothrowCloneFlag<V>() | destructionFlag<T, V>(), holderTypeId<T, V>());
 			return pContent;
 		}
 		else
 		{
 			pHolder = new T(std::forward<Args>(args)...);
-			setAllocation(Allocation::POCO_ANY_EXTERNAL, leafFlag<V>());
+			setAllocation(Allocation::POCO_ANY_EXTERNAL, leafFlag<V>() | DESTRUCTION_FLAG, holderTypeId<T, V>());
 			return pHolder;
 		}
 	}
 
-	void moveFrom(Placeholder& other) noexcept
+	POCO_ALWAYS_INLINE void moveFrom(Placeholder& other) noexcept
 		/// Destroys the content and takes over the content of other,
 		/// which is left empty. A locally stored content is moved
 		/// with PlaceholderT::moveTo(), a content on the heap by its pointer.
@@ -216,6 +265,13 @@ private:
 		POCO_ANY_EXTERNAL = 2
 	};
 
+	static constexpr unsigned int TAG_BYTE = SizeV;
+		/// The index of the tag byte, which holds the Allocation and the flags,
+		/// behind the local buffer.
+
+	static constexpr unsigned int TYPE_ID_BYTE = SizeV + 1;
+		/// The index of the byte that holds the type id of the content.
+
 	static constexpr unsigned char LEAF_FLAG = 0x80;
 		/// Set in the tag byte, next to the Allocation, if Impl::IS_LEAF_VALUE
 		/// is true for the value.
@@ -224,10 +280,15 @@ private:
 		/// Set in the tag byte, next to the Allocation, if the content is
 		/// stored locally and the value is nothrow copy constructible.
 
-	static constexpr unsigned char ALLOCATION_MASK = 0x3F;
+	static constexpr unsigned char DESTRUCTION_FLAG = 0x20;
+		/// Set in the tag byte, next to the Allocation, if the content must
+		/// be destroyed: always for a content on the heap, and for a locally
+		/// stored one unless its destructor has no effect (see destructionFlag()).
+
+	static constexpr unsigned char ALLOCATION_MASK = 0x1F;
 		/// Selects the Allocation in the tag byte.
 
-	static_assert((ALLOCATION_MASK & (LEAF_FLAG | NOTHROW_CLONE_FLAG)) == 0 &&
+	static_assert((ALLOCATION_MASK & (LEAF_FLAG | NOTHROW_CLONE_FLAG | DESTRUCTION_FLAG)) == 0 &&
 		(Allocation::POCO_ANY_EXTERNAL & ~ALLOCATION_MASK) == 0, "the flags and the Allocation overlap in the tag byte");
 
 	template <typename V>
@@ -242,22 +303,39 @@ private:
 		return std::is_nothrow_copy_constructible_v<V> ? NOTHROW_CLONE_FLAG : 0;
 	}
 
+	template <typename T, typename V>
+	[[nodiscard]] static constexpr unsigned char destructionFlag()
+		/// Returns 0 if T declares "using DestroysOnlyValue = T;" and V is
+		/// trivially destructible, otherwise DESTRUCTION_FLAG.
+	{
+		if constexpr (requires { typename T::DestroysOnlyValue; })
+			return (std::is_same_v<typename T::DestroysOnlyValue, T> && std::is_trivially_destructible_v<V>) ? 0 : DESTRUCTION_FLAG;
+		else
+			return DESTRUCTION_FLAG;
+	}
+
 	[[nodiscard]] Allocation allocation() const
 	{
-		return static_cast<Allocation>(holder[SizeV] & ALLOCATION_MASK);
+		return static_cast<Allocation>(holder[TAG_BYTE] & ALLOCATION_MASK);
 	}
 
-	void setAllocation(Allocation alloc, unsigned char flags = 0) const
+	void setAllocation(Allocation alloc, unsigned char flags = 0, unsigned char typeId = Impl::TYPE_ID_OTHER) const
 	{
-		holder[SizeV] = static_cast<unsigned char>(alloc | flags);
+		holder[TAG_BYTE] = static_cast<unsigned char>(alloc | flags);
+		holder[TYPE_ID_BYTE] = typeId;
 	}
 
-	void destruct()
+	POCO_ALWAYS_INLINE void destruct()
+	{
+		if ((holder[TAG_BYTE] & DESTRUCTION_FLAG) != 0)
+			destroyContent();
+		setAllocation(Allocation::POCO_ANY_EMPTY);
+	}
+
+	void destroyContent()
 	{
 		switch (allocation())
 		{
-		case Allocation::POCO_ANY_EMPTY:
-			break;
 		case Allocation::POCO_ANY_LOCAL:
 			{
 				auto* h { reinterpret_cast<PlaceholderT*>(holder) };
@@ -275,10 +353,9 @@ private:
 			poco_bugcheck();
 			break;
 		}
-		setAllocation(Allocation::POCO_ANY_EMPTY);
 	}
 
-	mutable unsigned char holder[SizeV+1];
+	mutable unsigned char holder[TYPE_ID_BYTE + 1];
 	AlignerType           aligner;
 
 #else // POCO_NO_SOO
@@ -321,6 +398,27 @@ private:
 	[[nodiscard]] bool hasNothrowClone() const noexcept
 	{
 		return isEmpty();
+	}
+
+	[[nodiscard]] bool canTakeCloneOf(const Placeholder& source) const noexcept
+	{
+		return holdsLeaf() && source.hasNothrowClone();
+	}
+
+	[[nodiscard]] unsigned char typeId() const noexcept
+	{
+		return Impl::TYPE_ID_OTHER;
+	}
+
+	[[nodiscard]] bool holdsSameTypeAs(const Placeholder& other) const
+	{
+		return !isEmpty() && !other.isEmpty() && pHolder->type() == other.pHolder->type();
+	}
+
+	template <typename T, typename V>
+	[[nodiscard]] static constexpr unsigned char holderTypeId() noexcept
+	{
+		return Impl::TYPE_ID_OTHER;
 	}
 
 	template <typename T, typename V>
