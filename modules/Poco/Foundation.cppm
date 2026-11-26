@@ -949,7 +949,8 @@ export namespace Poco {
 		using Poco::Dynamic::List;
 		using Poco::Dynamic::Vector;
 
-		using Poco::Dynamic::operator!=;
+		using Poco::Dynamic::operator%;
+		using Poco::Dynamic::operator%=;
 		using Poco::Dynamic::operator*;
 		using Poco::Dynamic::operator*=;
 		using Poco::Dynamic::operator+;
@@ -958,11 +959,6 @@ export namespace Poco {
 		using Poco::Dynamic::operator-=;
 		using Poco::Dynamic::operator/;
 		using Poco::Dynamic::operator/=;
-		using Poco::Dynamic::operator<;
-		using Poco::Dynamic::operator<=;
-		using Poco::Dynamic::operator==;
-		using Poco::Dynamic::operator>;
-		using Poco::Dynamic::operator>=;
 		using Poco::Dynamic::structToString;
 		using Poco::Dynamic::swap;
 

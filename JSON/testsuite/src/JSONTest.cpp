@@ -494,7 +494,7 @@ void JSONTest::testComplexObject()
 	DynamicStruct ds = *object;
 	assertTrue (ds.size() > 0);
 	assertTrue (ds["id"] == 1);
-	assertTrue (ds["jsonrpc"] == 2.0);
+	assertTrue (ds["jsonrpc"] == "2.0");
 
 	assertTrue (ds["result"].isArray());
 	assertTrue (ds["result"].size() == 1);

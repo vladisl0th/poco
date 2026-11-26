@@ -14,13 +14,448 @@
 
 #include "Poco/Dynamic/Var.h"
 #include "Poco/Dynamic/Struct.h"
+#include "Poco/Dynamic/VarHolder.h"
 #include "Poco/Ascii.h"
+#include "Poco/Bugcheck.h"
+#include "Poco/Exception.h"
+#include "Poco/Format.h"
+#include "Poco/LocalDateTime.h"
+#include "Poco/NumericString.h"
+#include "Poco/Placeholder.h"
+#include "Poco/Timestamp.h"
+#include "Poco/Types.h"
+#include "Poco/ValueTypeId.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+#include <variant>
 #include <vector>
 #include <utility>
 
 
 namespace Poco::Dynamic {
+
+
+namespace {
+
+
+enum class Kind
+	/// The kinds of values, in the order in which operator <=> sorts them.
+{
+	EMPTY,
+	BOOLEAN,
+	NUMBER,
+	STRING,
+	TIME,
+	OTHER
+};
+
+
+using Number = std::variant<Int64, UInt64, double, long double>;
+	/// A number as the operators compute with it: a signed or an unsigned
+	/// integer, double for float and double, or long double.
+
+
+template <typename T>
+constexpr unsigned char TYPE_ID_OF = Placeholder<VarHolder>::holderTypeId<VarHolderImpl<T>, T>();
+
+
+template <typename T>
+[[nodiscard]] const T& valueOf(const VarHolder* pHolder)
+{
+	return static_cast<const VarHolderImpl<T>*>(pHolder)->value();
+}
+
+
+[[nodiscard]] bool holdsString(unsigned char typeId)
+	/// Returns true if typeId is the type id of std::string. Without type ids, it is always false.
+{
+	return typeId != Poco::Impl::TYPE_ID_OTHER && typeId == TYPE_ID_OF<std::string>;
+}
+
+
+template <typename T>
+[[nodiscard]] Number toNumber(T value)
+{
+	if constexpr (std::is_same_v<T, long double>)
+		return value;
+	else if constexpr (std::is_floating_point_v<T>)
+		return static_cast<double>(value);
+	else if constexpr (Impl::isSignedType<T>())
+		return static_cast<Int64>(value);
+	else
+		return Impl::convertNumber<UInt64>(value);
+}
+
+
+template <typename T, typename... Ts>
+[[nodiscard]] std::optional<Number> numberWithTypeId(const VarHolder* pHolder, unsigned char typeId)
+	/// Returns the number held if typeId is the type id of T or of one of Ts, otherwise no value.
+{
+	if (typeId == TYPE_ID_OF<T>) return toNumber(valueOf<T>(pHolder));
+	if constexpr (sizeof...(Ts) > 0)
+		return numberWithTypeId<Ts...>(pHolder, typeId);
+	else
+		return std::nullopt;
+}
+
+
+[[nodiscard]] std::optional<Number> numberOf(const VarHolder* pHolder, unsigned char typeId)
+	/// Returns the number held, or no value if the holder is null or holds no number.
+{
+	if (pHolder == nullptr) return std::nullopt;
+
+	if (typeId != Poco::Impl::TYPE_ID_OTHER)
+	{
+		const std::optional<Number> number = numberWithTypeId<int, long, long long, double, unsigned, unsigned long,
+			unsigned long long, char, signed char, unsigned char, short, unsigned short, float, long double>(pHolder, typeId);
+		// Every number type of Foundation is listed; a holder of another library may hold a number.
+		if (number.has_value() || typeId <= Poco::Impl::JSON_TYPE_ID_BASE) return number;
+	}
+
+	if (!pHolder->isNumeric()) return std::nullopt;
+
+	if (pHolder->isInteger())
+	{
+		if (pHolder->isSigned())
+		{
+			Int64 value = 0;
+			pHolder->convert(value);
+			return value;
+		}
+		UInt64 value = 0;
+		pHolder->convert(value);
+		return value;
+	}
+	if (pHolder->type() == typeid(long double)) return valueOf<long double>(pHolder);
+
+	double value = 0;
+	pHolder->convert(value);
+	return value;
+}
+
+
+[[nodiscard]] Kind kindOf(const VarHolder* pHolder)
+{
+	if (pHolder == nullptr) return Kind::EMPTY;
+	if (pHolder->isBoolean()) return Kind::BOOLEAN;
+	if (pHolder->isNumeric()) return Kind::NUMBER;
+	if (pHolder->isString()) return Kind::STRING;
+	if (pHolder->isDate() || pHolder->isTime()) return Kind::TIME;
+	return Kind::OTHER;
+}
+
+
+[[nodiscard]] const char* symbolOf(Impl::Operation operation)
+{
+	switch (operation)
+	{
+	case Impl::Operation::ADD:
+		return "+";
+	case Impl::Operation::SUBTRACT:
+		return "-";
+	case Impl::Operation::MULTIPLY:
+		return "*";
+	case Impl::Operation::DIVIDE:
+		return "/";
+	case Impl::Operation::MODULO:
+		return "%";
+	default:
+		poco_bugcheck();
+	}
+}
+
+
+template <typename T>
+[[nodiscard]] T calculateIntegers(T left, Impl::Operation operation, T right)
+	/// Returns the result of the operation. Throws a RangeException if it does not fit
+	/// into T, an InvalidArgumentException for a division or a modulo by zero.
+{
+	constexpr T MIN = std::numeric_limits<T>::min();
+	constexpr T MAX = std::numeric_limits<T>::max();
+
+	bool fits = true;
+	T result = 0;
+	switch (operation)
+	{
+	case Impl::Operation::ADD:
+		if constexpr (std::is_signed_v<T>)
+			fits = (right >= 0) ? left <= MAX - right : left >= MIN - right;
+		else
+			fits = left <= MAX - right;
+		if (fits) result = left + right;
+		break;
+	case Impl::Operation::SUBTRACT:
+		if constexpr (std::is_signed_v<T>)
+			fits = (right >= 0) ? left >= MIN + right : left <= MAX + right;
+		else
+			fits = left >= right;
+		if (fits) result = left - right;
+		break;
+	case Impl::Operation::MULTIPLY:
+		fits = Poco::safeMultiply(result, left, right);
+		break;
+	case Impl::Operation::DIVIDE:
+		if (right == 0) throw InvalidArgumentException("Integer division by zero");
+		if constexpr (std::is_signed_v<T>)
+			fits = left != MIN || right != -1;
+		if (fits) result = left / right;
+		break;
+	case Impl::Operation::MODULO:
+		if (right == 0) throw InvalidArgumentException("Integer modulo by zero");
+		// MIN % -1 is 0, but computing it overflows.
+		if constexpr (std::is_signed_v<T>)
+		{
+			if (right == -1) break;
+		}
+		result = left % right;
+		break;
+	default:
+		poco_bugcheck();
+	}
+	if (!fits)
+	{
+		throw RangeException(Poco::format("%s %s %s does not fit into %s",
+			std::to_string(left), std::string(symbolOf(operation)), std::to_string(right), Poco::demangle<T>()));
+	}
+	return result;
+}
+
+
+template <typename T>
+[[nodiscard]] T calculateFloatingPoint(T left, Impl::Operation operation, T right)
+{
+	switch (operation)
+	{
+	case Impl::Operation::ADD:
+		return left + right;
+	case Impl::Operation::SUBTRACT:
+		return left - right;
+	case Impl::Operation::MULTIPLY:
+		return left * right;
+	case Impl::Operation::DIVIDE:
+		return left / right;
+	case Impl::Operation::MODULO:
+		return std::fmod(left, right);
+	default:
+		poco_bugcheck();
+	}
+}
+
+
+template <typename T>
+[[nodiscard]] T numberAs(const Number& number)
+	/// Returns the number as T: an integer converts to a floating-point type with rounding,
+	/// an unsigned integer to Int64 only if it fits.
+{
+	return std::visit([](auto value) -> T
+		{
+			if constexpr (std::is_floating_point_v<T>)
+				return static_cast<T>(value);
+			else
+				return Impl::convertNumber<T>(value);
+		}, number);
+}
+
+
+[[nodiscard]] Var calculateNumbers(const Number& left, Impl::Operation operation, const Number& right)
+{
+	if (std::holds_alternative<Int64>(left) && std::holds_alternative<Int64>(right))
+		return calculateIntegers(std::get<Int64>(left), operation, std::get<Int64>(right));
+	if (std::holds_alternative<long double>(left) || std::holds_alternative<long double>(right))
+		return calculateFloatingPoint(numberAs<long double>(left), operation, numberAs<long double>(right));
+	if (std::holds_alternative<double>(left) || std::holds_alternative<double>(right))
+		return calculateFloatingPoint(numberAs<double>(left), operation, numberAs<double>(right));
+	if (std::holds_alternative<UInt64>(left) && std::holds_alternative<UInt64>(right))
+		return calculateIntegers(std::get<UInt64>(left), operation, std::get<UInt64>(right));
+	return calculateIntegers(numberAs<Int64>(left), operation, numberAs<Int64>(right));
+}
+
+
+template <typename R, typename T, typename... Ts>
+[[nodiscard]] R numberWithTypeIdAs(const VarHolder* pHolder, unsigned char typeId)
+	/// Returns the number held as R, as numberAs() does; typeId is the type id of T or of one of Ts.
+{
+	if constexpr (sizeof...(Ts) > 0)
+	{
+		if (typeId != TYPE_ID_OF<T>) return numberWithTypeIdAs<R, Ts...>(pHolder, typeId);
+	}
+	if constexpr (std::is_floating_point_v<R>)
+		return numberAs<R>(toNumber(valueOf<T>(pHolder)));
+	else
+		return Impl::convertNumber<R>(valueOf<T>(pHolder));
+}
+
+
+enum class Category: unsigned char
+	/// The category of a number whose type has a type id, except long double.
+{
+	NONE,
+	SIGNED,
+	UNSIGNED,
+	FLOATING_POINT
+};
+
+
+constexpr std::size_t TYPE_ID_COUNT = 256;
+static_assert(std::numeric_limits<unsigned char>::max() < TYPE_ID_COUNT, "the categories must have an entry for every type id");
+
+
+using Categories = std::array<Category, TYPE_ID_COUNT>;
+	/// The category of each type id.
+
+
+template <typename... Ts>
+struct NumberTypes
+	/// Number types with a type id, whose values calculate() reads without building a Number.
+{
+	static constexpr void assign(Categories& categories, Category category)
+		/// Assigns category to the type ids of Ts.
+	{
+		((categories[TYPE_ID_OF<Ts>] = category), ...);
+	}
+
+	template <typename R>
+	[[nodiscard]] static R valueAs(const VarHolder* pHolder, unsigned char typeId)
+		/// Returns the number held as R; typeId is the type id of one of Ts.
+	{
+		return numberWithTypeIdAs<R, Ts...>(pHolder, typeId);
+	}
+};
+
+
+using SignedIntegers = NumberTypes<int, long, long long, short, signed char>;
+using UnsignedIntegers = NumberTypes<unsigned, unsigned long, unsigned long long, unsigned short, unsigned char, char>;
+using FloatingPoints = NumberTypes<double, float>;
+using CategorizedNumbers = NumberTypes<int, long, long long, double, unsigned, unsigned long,
+	unsigned long long, char, signed char, unsigned char, short, unsigned short, float>;
+	/// The types of SignedIntegers, UnsignedIntegers and FloatingPoints.
+
+
+constexpr Categories CATEGORIES = []
+	{
+		Categories categories{};
+		SignedIntegers::assign(categories, Category::SIGNED);
+		UnsignedIntegers::assign(categories, Category::UNSIGNED);
+		FloatingPoints::assign(categories, Category::FLOATING_POINT);
+		// Without small object optimization, every type id is TYPE_ID_OTHER.
+		categories[Poco::Impl::TYPE_ID_OTHER] = Category::NONE;
+		return categories;
+	}();
+	/// A table, so that the category of an operand is one load.
+
+
+template <typename I, typename F>
+[[nodiscard]] std::partial_ordering compareIntegerWithFloatingPoint(I integer, F floatingPoint)
+	/// Compares exactly, without rounding the integer to F.
+{
+	// A NaN follows every other number (see Impl::compareFloatingPoint()).
+	if (std::isnan(floatingPoint)) return std::partial_ordering::less;
+
+	// lowest() and max() + 1 = 2^digits are exact in F.
+	constexpr F LOWER = static_cast<F>(std::numeric_limits<I>::lowest());
+	constexpr F UPPER = static_cast<F>(std::uintmax_t{1} << (std::numeric_limits<I>::digits - 1)) * 2;
+	if (floatingPoint >= UPPER) return std::partial_ordering::less;
+	if (floatingPoint < LOWER) return std::partial_ordering::greater;
+
+	const F truncated = std::trunc(floatingPoint);
+	const auto order = integer <=> static_cast<I>(truncated);
+	if (std::is_neq(order)) return order;
+	return truncated <=> floatingPoint;
+}
+
+
+template <typename F, typename I>
+[[nodiscard]] std::partial_ordering compareFloatingPointWithInteger(F floatingPoint, I integer)
+{
+	const std::partial_ordering order = compareIntegerWithFloatingPoint(integer, floatingPoint);
+	if (std::is_lt(order)) return std::partial_ordering::greater;
+	if (std::is_gt(order)) return std::partial_ordering::less;
+	return order;
+}
+
+
+[[nodiscard]] std::partial_ordering compareNumbers(const Number& left, const Number& right)
+{
+	return std::visit([](auto a, auto b) -> std::partial_ordering
+		{
+			using A = decltype(a);
+			using B = decltype(b);
+			if constexpr (std::is_integral_v<A> && std::is_integral_v<B>)
+			{
+				if (std::cmp_less(a, b)) return std::partial_ordering::less;
+				if (std::cmp_greater(a, b)) return std::partial_ordering::greater;
+				return std::partial_ordering::equivalent;
+			}
+			else if constexpr (std::is_integral_v<A>)
+				return compareIntegerWithFloatingPoint(a, b);
+			else if constexpr (std::is_integral_v<B>)
+				return compareFloatingPointWithInteger(a, b);
+			else
+				return Impl::compareFloatingPoint(a, b);
+		}, left, right);
+}
+
+
+[[nodiscard]] std::string stringOf(const VarHolder* pHolder)
+{
+	std::string result;
+	pHolder->convert(result);
+	return result;
+}
+
+
+[[nodiscard]] std::partial_ordering compareOther(const VarHolder* pLeft, const VarHolder* pRight)
+	/// Compares values of different types by their type, values of the same type by their string conversion.
+{
+	if (pLeft->type() != pRight->type())
+		return pLeft->type().before(pRight->type()) ? std::partial_ordering::less : std::partial_ordering::greater;
+	return stringOf(pLeft) <=> stringOf(pRight);
+}
+
+
+[[nodiscard]] Timestamp::TimeVal utcMicrosecondsOf(const VarHolder* pHolder)
+	/// Returns the UTC time of a date and time value in microseconds since the epoch.
+{
+	// The Timestamp of a LocalDateTime is its local time.
+	if (pHolder->type() == typeid(LocalDateTime))
+		return valueOf<LocalDateTime>(pHolder).utc().timestamp().epochMicroseconds();
+
+	Timestamp value(0);
+	pHolder->convert(value);
+	return value.epochMicroseconds();
+}
+
+
+[[nodiscard]] std::partial_ordering compareTimes(const VarHolder* pLeft, const VarHolder* pRight)
+{
+	const bool leftIsDateTime = pLeft->isDateTime();
+	const bool rightIsDateTime = pRight->isDateTime();
+	if (leftIsDateTime && rightIsDateTime)
+		return utcMicrosecondsOf(pLeft) <=> utcMicrosecondsOf(pRight);
+	if (leftIsDateTime != rightIsDateTime)
+		return leftIsDateTime ? std::partial_ordering::less : std::partial_ordering::greater;
+	return compareOther(pLeft, pRight);
+}
+
+
+[[nodiscard]] Var unitOf(const Var& value)
+	/// Returns 1 of the signedness of the integer value, which the increment
+	/// and decrement operators add and subtract.
+{
+	if (!value.isInteger())
+		throw InvalidArgumentException(Poco::format("Increment and decrement are not defined for %s", value.typeName()));
+	return value.isSigned() ? Var(Int64(1)) : Var(UInt64(1));
+}
+
+
+} // namespace
 
 
 Var::Var(const char* pVal)
@@ -77,234 +512,117 @@ Var& Var::operator = (Var&& other) noexcept
 }
 
 
-const Var Var::operator + (const Var& other) const
+Var Var::calculate(const Var& left, Impl::Operation operation, const Var& right)
 {
-	if (isInteger())
+	const VarHolder* pLeft = left.content();
+	const VarHolder* pRight = right.content();
+	const unsigned char leftTypeId = left._placeholder.typeId();
+	const unsigned char rightTypeId = right._placeholder.typeId();
+	if (operation == Impl::Operation::ADD && holdsString(leftTypeId) && holdsString(rightTypeId))
 	{
-		if (isSigned())
-			return add<Poco::Int64>(other);
-		else
-			return add<Poco::UInt64>(other);
+		const std::string& leftString = valueOf<std::string>(pLeft);
+		const std::string& rightString = valueOf<std::string>(pRight);
+		std::string result;
+		result.reserve(leftString.size() + rightString.size());
+		result.append(leftString).append(rightString);
+		return result;
 	}
-	else if (isNumeric())
-		return add<double>(other);
-	else if (isString())
-		return add<std::string>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
 
-
-Var& Var::operator += (const Var& other)
-{
-	if (isInteger())
+	// Numbers with a type id, except long double and mixed signedness, follow the rule of
+	// calculateNumbers() without building a Number.
+	const Category leftCategory = CATEGORIES[leftTypeId];
+	const Category rightCategory = CATEGORIES[rightTypeId];
+	if (leftCategory == Category::SIGNED && rightCategory == Category::SIGNED)
 	{
-		if (isSigned())
-			return *this = add<Poco::Int64>(other);
-		else
-			return *this = add<Poco::UInt64>(other);
+		return calculateIntegers(SignedIntegers::valueAs<Int64>(pLeft, leftTypeId), operation,
+			SignedIntegers::valueAs<Int64>(pRight, rightTypeId));
 	}
-	else if (isNumeric())
-		return *this = add<double>(other);
-	else if (isString())
-		return *this = add<std::string>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
-
-
-const Var Var::operator - (const Var& other) const
-{
-	if (isInteger())
+	if (leftCategory == Category::UNSIGNED && rightCategory == Category::UNSIGNED)
 	{
-		if (isSigned())
-			return subtract<Poco::Int64>(other);
-		else
-			return subtract<Poco::UInt64>(other);
+		return calculateIntegers(UnsignedIntegers::valueAs<UInt64>(pLeft, leftTypeId), operation,
+			UnsignedIntegers::valueAs<UInt64>(pRight, rightTypeId));
 	}
-	else if (isNumeric())
-		return subtract<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
-
-
-Var& Var::operator -= (const Var& other)
-{
-	if (isInteger())
+	if (leftCategory != Category::NONE && rightCategory != Category::NONE &&
+		(leftCategory == Category::FLOATING_POINT || rightCategory == Category::FLOATING_POINT))
 	{
-		if (isSigned())
-			return *this = subtract<Poco::Int64>(other);
-		else
-			return *this = subtract<Poco::UInt64>(other);
+		return calculateFloatingPoint(CategorizedNumbers::valueAs<double>(pLeft, leftTypeId), operation,
+			CategorizedNumbers::valueAs<double>(pRight, rightTypeId));
 	}
-	else if (isNumeric())
-		return *this = subtract<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
 
+	const std::optional<Number> leftNumber = numberOf(pLeft, leftTypeId);
+	const std::optional<Number> rightNumber = numberOf(pRight, rightTypeId);
+	if (leftNumber.has_value() && rightNumber.has_value())
+		return calculateNumbers(*leftNumber, operation, *rightNumber);
 
-const Var Var::operator * (const Var& other) const
-{
-	if (isInteger())
-	{
-		if (isSigned())
-			return multiply<Poco::Int64>(other);
-		else
-			return multiply<Poco::UInt64>(other);
-	}
-	else if (isNumeric())
-		return multiply<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
+	if (pLeft == nullptr || pRight == nullptr)
+		throw InvalidAccessException("Can not calculate with an empty value.");
+	if (operation == Impl::Operation::ADD && pLeft->isString() && pRight->isString())
+		return left.convert<std::string>() + right.convert<std::string>();
 
-
-Var& Var::operator *= (const Var& other)
-{
-	if (isInteger())
-	{
-		if (isSigned())
-			return *this = multiply<Poco::Int64>(other);
-		else
-			return *this = multiply<Poco::UInt64>(other);
-	}
-	else if (isNumeric())
-		return *this = multiply<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
-
-
-const Var Var::operator / (const Var& other) const
-{
-	if (isInteger())
-	{
-		if (isSigned())
-			return divide<Poco::Int64>(other);
-		else
-			return divide<Poco::UInt64>(other);
-	}
-	else if (isNumeric())
-		return divide<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
-}
-
-
-Var& Var::operator /= (const Var& other)
-{
-	if (isInteger())
-	{
-		if (isSigned())
-			return *this = divide<Poco::Int64>(other);
-		else
-			return *this = divide<Poco::UInt64>(other);
-	}
-	else if (isNumeric())
-		return *this = divide<double>(other);
-	else
-		throw InvalidArgumentException("Invalid operation for this data type.");
+	throw InvalidArgumentException(Poco::format("Operator %s is not defined for %s and %s",
+		std::string(symbolOf(operation)), left.typeName(), right.typeName()));
 }
 
 
 Var& Var::operator ++ ()
 {
-	if (!isInteger())
-		throw InvalidArgumentException("Invalid operation for this data type.");
-
-	return *this = *this + 1;
+	return *this += unitOf(*this);
 }
 
 
-const Var Var::operator ++ ([[maybe_unused]] int n)
+Var Var::operator ++ (int)
 {
-	if (!isInteger())
-		throw InvalidArgumentException("Invalid operation for this data type.");
-
-	Var tmp(*this);
-	*this += 1;
-	return tmp;
+	Var previous(*this);
+	++*this;
+	return previous;
 }
 
 
 Var& Var::operator -- ()
 {
-	if (!isInteger())
-		throw InvalidArgumentException("Invalid operation for this data type.");
-
-	return *this = *this - 1;
+	return *this -= unitOf(*this);
 }
 
 
-const Var Var::operator -- ([[maybe_unused]] int n)
+Var Var::operator -- (int)
 {
-	if (!isInteger())
-		throw InvalidArgumentException("Invalid operation for this data type.");
-
-	Var tmp(*this);
-	*this -= 1;
-	return tmp;
+	Var previous(*this);
+	--*this;
+	return previous;
 }
 
 
-bool Var::operator == (const Var& other) const
+std::partial_ordering Var::operator <=> (const Var& other) const
 {
-	if (isEmpty() != other.isEmpty()) return false;
-	if (isEmpty() && other.isEmpty()) return true;
-	return convert<std::string>() == other.convert<std::string>();
-}
+	const VarHolder* pLeft = content();
+	const VarHolder* pRight = other.content();
+	const unsigned char leftTypeId = _placeholder.typeId();
+	const unsigned char rightTypeId = other._placeholder.typeId();
+	if (holdsString(leftTypeId) && holdsString(rightTypeId))
+		return valueOf<std::string>(pLeft) <=> valueOf<std::string>(pRight);
 
+	const std::optional<Number> leftNumber = numberOf(pLeft, leftTypeId);
+	const std::optional<Number> rightNumber = numberOf(pRight, rightTypeId);
+	if (leftNumber.has_value() && rightNumber.has_value())
+		return compareNumbers(*leftNumber, *rightNumber);
 
-bool Var::operator == (const char* other) const
-{
-	if (isEmpty()) return false;
-	return convert<std::string>() == other;
-}
+	const Kind leftKind = leftNumber.has_value() ? Kind::NUMBER : kindOf(pLeft);
+	const Kind rightKind = rightNumber.has_value() ? Kind::NUMBER : kindOf(pRight);
+	if (leftKind != rightKind) return leftKind <=> rightKind;
 
-
-bool Var::operator != (const Var& other) const
-{
-	if (isEmpty() && other.isEmpty()) return false;
-	else if (isEmpty() || other.isEmpty()) return true;
-
-	return convert<std::string>() != other.convert<std::string>();
-}
-
-
-bool Var::operator != (const char* other) const
-{
-	if (isEmpty()) return true;
-	return convert<std::string>() != other;
-}
-
-
-bool Var::operator < (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<std::string>() < other.convert<std::string>();
-}
-
-
-bool Var::operator <= (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<std::string>() <= other.convert<std::string>();
-}
-
-
-bool Var::operator > (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<std::string>() > other.convert<std::string>();
-}
-
-
-bool Var::operator >= (const Var& other) const
-{
-	if (isEmpty() || other.isEmpty()) return false;
-	return convert<std::string>() >= other.convert<std::string>();
+	switch (leftKind)
+	{
+	case Kind::EMPTY:
+		return std::partial_ordering::equivalent;
+	case Kind::BOOLEAN:
+		return convert<bool>() <=> other.convert<bool>();
+	case Kind::STRING:
+		return stringOf(pLeft) <=> stringOf(pRight);
+	case Kind::TIME:
+		return compareTimes(pLeft, pRight);
+	default:
+		return compareOther(pLeft, pRight);
+	}
 }
 
 

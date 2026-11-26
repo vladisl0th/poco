@@ -26,6 +26,8 @@
 #include "Poco/OrderedSet.h"
 #include "Poco/Dynamic/VarHolder.h"
 #include "Poco/Dynamic/VarIterator.h"
+#include <cmath>
+#include <compare>
 #include <typeinfo>
 #include <map>
 #include <set>
@@ -51,6 +53,75 @@ concept MovableIntoVar = std::is_same_v<T, std::remove_cvref_t<T>> &&
 	/// The type of an rvalue that Var(T&&) and operator = (T&&) move into a Var:
 	/// a deduced T that is neither a reference nor const, and not a Var,
 	/// a pointer, an array or a type with a conversion operator to Var.
+
+
+template <typename T>
+concept StringOperand = !std::is_arithmetic_v<T> && !std::is_null_pointer_v<T> &&
+	std::is_convertible_v<const T&, std::string_view>;
+	/// A string operand of the arithmetic and comparison operators of Var: std::string,
+	/// a C string, a character array, std::string_view or a type that converts to it.
+
+
+template <typename T>
+concept HasVarTypeId =
+	Poco::Impl::TYPE_ID_IN<T, VarHolder::ValueTypes, Poco::Impl::FOUNDATION_TYPE_ID_BASE> != Poco::Impl::TYPE_ID_OTHER ||
+	requires { requires VarHolderImpl<T>::TYPE_ID != Poco::Impl::TYPE_ID_OTHER; };
+	/// A type that Var recognizes by a type id (see VarHolder::ValueTypes). Unlike
+	/// Placeholder::holderTypeId(), it does not depend on the small object optimization,
+	/// so that the operators of Var are the same in every build.
+
+
+template <typename T>
+concept VarOperand = !std::is_same_v<std::remove_cv_t<T>, Var> &&
+	(std::is_arithmetic_v<T> || StringOperand<T> || HasVarTypeId<T>);
+	/// The type of an operand of the arithmetic and comparison operators of Var
+	/// that is not a Var: a number, a string or a type that Var recognizes by a type id.
+	/// The operators treat it as a Var holding it, a string as a Var holding a std::string
+	/// (see operandOf()). An operand of another type that converts to Var, for example
+	/// through a conversion operator, uses the operators that take a Var.
+
+
+template <typename T>
+concept VarLeftOperand = (std::is_arithmetic_v<T> || StringOperand<T>) && VarOperand<T>;
+	/// The type of the left operand of an arithmetic operator with a Var right operand:
+	/// a number or a string. Other types are excluded, so that the operators of types
+	/// associated with Var, such as iterators of containers of Var, stay unambiguous.
+
+
+template <typename T>
+concept VarAssignmentTarget = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> &&
+	requires (const VarHolder& holder, T& value) { holder.convert(value); };
+	/// The built-in type of the left operand of a compound assignment operator
+	/// with a Var right operand: an arithmetic type other than bool to which a Var converts.
+
+
+template <typename T>
+[[nodiscard]] Var operandOf(const T& value);
+	/// Returns the Var that the operators of Var use for the operand value:
+	/// a Var holding a std::string for a string operand, otherwise Var(value).
+
+
+template <typename F, typename G>
+[[nodiscard]] std::partial_ordering compareFloatingPoint(F left, G right)
+	/// Compares two floating-point numbers in the order of Var: a NaN follows every
+	/// other number and is equivalent to every NaN.
+{
+	const bool leftIsNaN = std::isnan(left);
+	const bool rightIsNaN = std::isnan(right);
+	if (leftIsNaN || rightIsNaN) return leftIsNaN <=> rightIsNaN;
+	return left <=> right;
+}
+
+
+enum class Operation
+	/// The arithmetic operations of Var.
+{
+	ADD,
+	SUBTRACT,
+	MULTIPLY,
+	DIVIDE,
+	MODULO
+};
 
 
 } // namespace Impl
@@ -85,18 +156,35 @@ class Foundation_API Var
 	/// any other string not being false by the above criteria evaluates to true (e.g: "hi" -> true).
 	/// Numbers equal to 0 are false, everything else is true.
 	///
-	/// Arithmetic operations with POD types as well as between Var's are supported, subject to following
-	/// limitations:
+	/// The arithmetic operators ('+', '-', '*', '/', '%' and their compound assignments) and the
+	/// comparison operators follow one rule for every pair of operands. An operand of another type
+	/// than Var is treated as a Var holding it, so Var(2.5) == 2 is false; a string operand, such as
+	/// a std::string_view, as a Var holding a std::string.
 	///
-	/// 	- for std::string and const char* values, only '+' and '+=' operations are supported
+	/// Arithmetic:
 	///
-	/// 	- for integral and floating point numeric values, following operations are supported:
-	/// 	  '+', '+=', '-', '-=', '*', '*=' , '/' and '/='
+	/// 	- two numbers are computed in long double if either holds a long double, otherwise in double
+	/// 	  if either holds a floating-point value, otherwise in UInt64 if both are unsigned (a char is
+	/// 	  an unsigned byte) and in Int64 otherwise; the result holds that type
 	///
-	/// 	- for integral values, following operations are supported:
-	///		  prefix and postfix increment (++) and decrement (--)
+	/// 	- integer arithmetic is checked: a result or an operand that does not fit into the type of the
+	/// 	  computation throws a RangeException, and division or modulo by zero throws an
+	/// 	  InvalidArgumentException; floating-point arithmetic follows IEEE 754, '%' is std::fmod()
 	///
-	/// 	- for all other types, InvalidArgumentException is thrown upon attempt of an arithmetic operation
+	/// 	- two strings can be added, which concatenates them; a string is not parsed as a number
+	///
+	/// 	- prefix and postfix increment (++) and decrement (--) add or subtract 1 of the signedness of
+	/// 	  the integer held, and throw an InvalidArgumentException for any other value
+	///
+	/// 	- any other pair of operands, a bool among them, throws an InvalidArgumentException,
+	/// 	  an empty Var an InvalidAccessException
+	///
+	/// Comparison orders the values first by kind: empty, bool, number, string, date and time, other.
+	/// An empty Var equals an empty Var. Numbers compare by value across their types (Var(2) == Var(2.0)),
+	/// a NaN follows all other numbers and equals every NaN, so that the order is a strict weak order
+	/// also for NaN; bools compare as bools and strings lexicographically. Date and time values
+	/// compare by their UTC time, ahead of date-only and time-only values. Values of another kind compare
+	/// by their type (std::type_info::before()) and then by their string conversion.
 	///
 	/// A Var can be created from and converted to a value of any type for which a specialization of
 	/// VarHolderImpl is available. For supported types, see VarHolder documentation.
@@ -311,175 +399,165 @@ public:
 	Var& operator = (Var&& other) noexcept;
 		/// Move assignment operator. Unless other is this Var, it is left empty.
 
-	template <typename T>
-	const Var operator + (const T& other) const
-		/// Addition operator for adding POD to Var
+	[[nodiscard]] Var operator + (const Var& other) const;
+		/// Returns the sum of two numbers or the concatenation of two strings
+		/// (see the class documentation for the rules and the exceptions).
+
+	template <Impl::VarOperand T>
+	[[nodiscard]] Var operator + (const T& other) const
+		/// Returns *this + Var(other).
 	{
-		return convert<T>() + other;
+		return *this + Impl::operandOf(other);
 	}
 
-	const Var operator + (const Var& other) const;
-		/// Addition operator specialization for Var
+	[[nodiscard]] Var operator - (const Var& other) const;
+		/// Returns the difference of two numbers.
 
-	const Var operator + (const char* other) const;
-		/// Addition operator specialization for adding const char* to Var
-
-	Var& operator ++ ();
-		/// Pre-increment operator
-
-	const Var operator ++ (int);
-		/// Post-increment operator
-
-	Var& operator -- ();
-		/// Pre-decrement operator
-
-	const Var operator -- (int);
-		/// Post-decrement operator
-
-	template <typename T>
-	Var& operator += (const T& other)
-		/// Addition assignment operator for addition/assignment of POD to Var.
+	template <Impl::VarOperand T>
+	[[nodiscard]] Var operator - (const T& other) const
+		/// Returns *this - Var(other).
 	{
-		return *this = convert<T>() + other;
+		return *this - Impl::operandOf(other);
+	}
+
+	[[nodiscard]] Var operator * (const Var& other) const;
+		/// Returns the product of two numbers.
+
+	template <Impl::VarOperand T>
+	[[nodiscard]] Var operator * (const T& other) const
+		/// Returns *this * Var(other).
+	{
+		return *this * Impl::operandOf(other);
+	}
+
+	[[nodiscard]] Var operator / (const Var& other) const;
+		/// Returns the quotient of two numbers.
+
+	template <Impl::VarOperand T>
+	[[nodiscard]] Var operator / (const T& other) const
+		/// Returns *this / Var(other).
+	{
+		return *this / Impl::operandOf(other);
+	}
+
+	[[nodiscard]] Var operator % (const Var& other) const;
+		/// Returns the remainder of the division of two numbers.
+
+	template <Impl::VarOperand T>
+	[[nodiscard]] Var operator % (const T& other) const
+		/// Returns *this % Var(other).
+	{
+		return *this % Impl::operandOf(other);
 	}
 
 	Var& operator += (const Var& other);
-		/// Addition assignment operator overload for Var
+		/// Assigns *this + other to this Var. If it throws, this Var is unchanged.
 
-	Var& operator += (const char* other);
-		/// Addition assignment operator overload for const char*
-
-	template <typename T>
-	const Var operator - (const T& other) const
-		/// Subtraction operator for subtracting POD from Var
+	template <Impl::VarOperand T>
+	Var& operator += (const T& other)
+		/// Assigns *this + Var(other) to this Var.
 	{
-		return convert<T>() - other;
-	}
-
-	const Var operator - (const Var& other) const;
-		/// Subtraction operator overload for Var
-
-	template <typename T>
-	Var& operator -= (const T& other)
-		/// Subtraction assignment operator
-	{
-		return *this = convert<T>() - other;
+		return *this += Impl::operandOf(other);
 	}
 
 	Var& operator -= (const Var& other);
-		/// Subtraction assignment operator overload for Var
+		/// Assigns *this - other to this Var. If it throws, this Var is unchanged.
 
-	template <typename T>
-	const Var operator * (const T& other) const
-		/// Multiplication operator for multiplying Var with POD
+	template <Impl::VarOperand T>
+	Var& operator -= (const T& other)
+		/// Assigns *this - Var(other) to this Var.
 	{
-		return convert<T>() * other;
-	}
-
-	const Var operator * (const Var& other) const;
-		/// Multiplication operator overload for Var
-
-	template <typename T>
-	Var& operator *= (const T& other)
-		/// Multiplication assignment operator
-	{
-		return *this = convert<T>() * other;
+		return *this -= Impl::operandOf(other);
 	}
 
 	Var& operator *= (const Var& other);
-		/// Multiplication assignment operator overload for Var
+		/// Assigns *this * other to this Var. If it throws, this Var is unchanged.
 
-	template <typename T>
-	const Var operator / (const T& other) const
-		/// Division operator for dividing Var with POD
+	template <Impl::VarOperand T>
+	Var& operator *= (const T& other)
+		/// Assigns *this * Var(other) to this Var.
 	{
-		return convert<T>() / other;
-	}
-
-	const Var operator / (const Var& other) const;
-		/// Division operator overload for Var
-
-	template <typename T>
-	Var& operator /= (const T& other)
-		/// Division assignment operator
-	{
-		return *this = convert<T>() / other;
+		return *this *= Impl::operandOf(other);
 	}
 
 	Var& operator /= (const Var& other);
-		/// Division assignment operator specialization for Var
+		/// Assigns *this / other to this Var. If it throws, this Var is unchanged.
 
-	template <typename T>
-	[[nodiscard]] bool operator == (const T& other) const
-		/// Equality operator
+	template <Impl::VarOperand T>
+	Var& operator /= (const T& other)
+		/// Assigns *this / Var(other) to this Var.
 	{
-		if (isEmpty()) return false;
-		return convert<T>() == other;
+		return *this /= Impl::operandOf(other);
 	}
 
-	[[nodiscard]] bool operator == (const char* other) const;
-		/// Equality operator overload for const char*
+	Var& operator %= (const Var& other);
+		/// Assigns *this % other to this Var. If it throws, this Var is unchanged.
+
+	template <Impl::VarOperand T>
+	Var& operator %= (const T& other)
+		/// Assigns *this % Var(other) to this Var.
+	{
+		return *this %= Impl::operandOf(other);
+	}
+
+	Var& operator ++ ();
+		/// Adds 1 to the integer held. If it throws, this Var is unchanged.
+
+	Var operator ++ (int);
+		/// Adds 1 to the integer held and returns the previous value.
+
+	Var& operator -- ();
+		/// Subtracts 1 from the integer held. If it throws, this Var is unchanged.
+
+	Var operator -- (int);
+		/// Subtracts 1 from the integer held and returns the previous value.
 
 	[[nodiscard]] bool operator == (const Var& other) const;
-		/// Equality operator overload for Var
+		/// Returns true if the values are equivalent in the order of operator <=>.
+		/// Operator != is rewritten from it.
 
-	template <typename T>
-	[[nodiscard]] bool operator != (const T& other) const
-		/// Inequality operator
+	template <Impl::VarOperand T>
+	[[nodiscard]] bool operator == (const T& other) const
+		/// Returns *this == Var(other); also used for other == *this.
 	{
-		if (isEmpty()) return true;
-		return convert<T>() != other;
+		// Values of the same type compare as that type, so the Var need not be built.
+		if constexpr (std::is_floating_point_v<T>)
+		{
+			if (const VarHolderImpl<T>* pHolder = holderOf<T>(); pHolder != nullptr)
+				return std::is_eq(Impl::compareFloatingPoint(pHolder->value(), other));
+		}
+		else if constexpr (std::is_arithmetic_v<T>)
+		{
+			if (const VarHolderImpl<T>* pHolder = holderOf<T>(); pHolder != nullptr)
+				return pHolder->value() == other;
+		}
+		return equalsOperand(other);
 	}
 
-	[[nodiscard]] bool operator != (const Var& other) const;
-		/// Inequality operator overload for Var
+	[[nodiscard]] std::partial_ordering operator <=> (const Var& other) const;
+		/// Compares two values (see the class documentation for the order).
+		/// Operators <, <=, > and >= are rewritten from it.
+		///
+		/// Throws a BadCastException if two values that compare by their string
+		/// conversion do not convert to a string.
 
-	[[nodiscard]] bool operator != (const char* other) const;
-		/// Inequality operator overload for const char*
-
-	template <typename T>
-	[[nodiscard]] bool operator < (const T& other) const
-		/// Less than operator
+	template <Impl::VarOperand T>
+	[[nodiscard]] std::partial_ordering operator <=> (const T& other) const
+		/// Returns *this <=> Var(other); also used for other <=> *this.
 	{
-		if (isEmpty()) return false;
-		return convert<T>() < other;
+		// A char orders as an unsigned byte, which char itself does not on every platform.
+		if constexpr (std::is_floating_point_v<T>)
+		{
+			if (const VarHolderImpl<T>* pHolder = holderOf<T>(); pHolder != nullptr)
+				return Impl::compareFloatingPoint(pHolder->value(), other);
+		}
+		else if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, char>)
+		{
+			if (const VarHolderImpl<T>* pHolder = holderOf<T>(); pHolder != nullptr)
+				return pHolder->value() <=> other;
+		}
+		return compareOperand(other);
 	}
-
-	[[nodiscard]] bool operator < (const Var& other) const;
-		/// Less than operator overload for Var
-
-	template <typename T>
-	[[nodiscard]] bool operator <= (const T& other) const
-		/// Less than or equal operator
-	{
-		if (isEmpty()) return false;
-		return convert<T>() <= other;
-	}
-
-	[[nodiscard]] bool operator <= (const Var& other) const;
-		/// Less than or equal operator overload for Var
-
-	template <typename T>
-	[[nodiscard]] bool operator > (const T& other) const
-		/// Greater than operator
-	{
-		if (isEmpty()) return false;
-		return convert<T>() > other;
-	}
-
-	[[nodiscard]] bool operator > (const Var& other) const;
-		/// Greater than operator overload for Var
-
-	template <typename T>
-	[[nodiscard]] bool operator >= (const T& other) const
-		/// Greater than or equal operator
-	{
-		if (isEmpty()) return false;
-		return convert<T>() >= other;
-	}
-
-	[[nodiscard]] bool operator >= (const Var& other) const;
-		/// Greater than or equal operator overload for Var
 
 	template <typename T>
 	[[nodiscard]] bool operator || (const T& other) const
@@ -650,28 +728,22 @@ private:
 	[[nodiscard]] static std::string parseJSONString(const std::string& val, std::string::size_type& pos);
 	static void skipWhiteSpace(const std::string& val, std::string::size_type& pos);
 
+	[[nodiscard]] static Var calculate(const Var& left, Impl::Operation operation, const Var& right);
+		/// Implements the arithmetic operators.
+
 	template <typename T>
-	[[nodiscard]] T add(const Var& other) const
+	[[nodiscard]] bool equalsOperand(const T& other) const
+		/// Returns *this == Impl::operandOf(other). Apart from operator == (const T&),
+		/// so that its fast path has no cleanup of a temporary Var and is inlined.
 	{
-		return convert<T>() + other.convert<T>();
+		return *this == Impl::operandOf(other);
 	}
 
 	template <typename T>
-	[[nodiscard]] T subtract(const Var& other) const
+	[[nodiscard]] std::partial_ordering compareOperand(const T& other) const
+		/// Returns *this <=> Impl::operandOf(other), apart from operator <=> (const T&) as equalsOperand().
 	{
-		return convert<T>() - other.convert<T>();
-	}
-
-	template <typename T>
-	[[nodiscard]] T multiply(const Var& other) const
-	{
-		return convert<T>() * other.convert<T>();
-	}
-
-	template <typename T>
-	[[nodiscard]] T divide(const Var& other) const
-	{
-		return convert<T>() / other.convert<T>();
+		return *this <=> Impl::operandOf(other);
 	}
 
 	template <typename T, typename E>
@@ -890,15 +962,69 @@ inline const Var& Var::operator [] (const std::string& name) const
 }
 
 
-inline const Var Var::operator + (const char* other) const
+inline Var Var::operator + (const Var& other) const
 {
-	return convert<std::string>() + other;
+	return calculate(*this, Impl::Operation::ADD, other);
 }
 
 
-inline Var& Var::operator += (const char*other)
+inline Var Var::operator - (const Var& other) const
 {
-	return *this = convert<std::string>() + other;
+	return calculate(*this, Impl::Operation::SUBTRACT, other);
+}
+
+
+inline Var Var::operator * (const Var& other) const
+{
+	return calculate(*this, Impl::Operation::MULTIPLY, other);
+}
+
+
+inline Var Var::operator / (const Var& other) const
+{
+	return calculate(*this, Impl::Operation::DIVIDE, other);
+}
+
+
+inline Var Var::operator % (const Var& other) const
+{
+	return calculate(*this, Impl::Operation::MODULO, other);
+}
+
+
+inline Var& Var::operator += (const Var& other)
+{
+	return *this = *this + other;
+}
+
+
+inline Var& Var::operator -= (const Var& other)
+{
+	return *this = *this - other;
+}
+
+
+inline Var& Var::operator *= (const Var& other)
+{
+	return *this = *this * other;
+}
+
+
+inline Var& Var::operator /= (const Var& other)
+{
+	return *this = *this / other;
+}
+
+
+inline Var& Var::operator %= (const Var& other)
+{
+	return *this = *this % other;
+}
+
+
+inline bool Var::operator == (const Var& other) const
+{
+	return std::is_eq(*this <=> other);
 }
 
 
@@ -1044,6 +1170,16 @@ inline std::size_t Var::size() const
 /// Var non-member functions
 ///
 
+template <typename T>
+inline Var Impl::operandOf(const T& value)
+{
+	if constexpr (Impl::StringOperand<T> && !std::is_same_v<T, std::string>)
+		return Var(std::string(std::string_view(value)));
+	else
+		return Var(value);
+}
+
+
 inline void swap(Var& var1, Var& var2) noexcept
 	/// Swaps the content of the two Vars.
 {
@@ -1051,1438 +1187,89 @@ inline void swap(Var& var1, Var& var2) noexcept
 }
 
 
-inline const Var operator + (const char* other, const Var& da)
-	/// Addition operator for adding Var to const char*
+template <Impl::VarLeftOperand T>
+[[nodiscard]] inline Var operator + (const T& left, const Var& right)
+	/// Returns Var(left) + right.
 {
-	const std::string tmp = other;
-	return tmp + da.convert<std::string>();
+	return Impl::operandOf(left) + right;
 }
 
 
-inline char operator + (const char& other, const Var& da)
-	/// Addition operator for adding Var to char
+template <Impl::VarLeftOperand T>
+[[nodiscard]] inline Var operator - (const T& left, const Var& right)
+	/// Returns Var(left) - right.
 {
-	return other + da.convert<char>();
+	return Impl::operandOf(left) - right;
 }
 
 
-inline char operator - (const char& other, const Var& da)
-	/// Subtraction operator for subtracting Var from char
+template <Impl::VarLeftOperand T>
+[[nodiscard]] inline Var operator * (const T& left, const Var& right)
+	/// Returns Var(left) * right.
 {
-	return other - da.convert<char>();
+	return Impl::operandOf(left) * right;
 }
 
 
-inline char operator * (const char& other, const Var& da)
-	/// Multiplication operator for multiplying Var with char
+template <Impl::VarLeftOperand T>
+[[nodiscard]] inline Var operator / (const T& left, const Var& right)
+	/// Returns Var(left) / right.
 {
-	return other * da.convert<char>();
+	return Impl::operandOf(left) / right;
 }
 
 
-inline char operator / (const char& other, const Var& da)
-	/// Division operator for dividing Var with char
+template <Impl::VarLeftOperand T>
+[[nodiscard]] inline Var operator % (const T& left, const Var& right)
+	/// Returns Var(left) % right.
 {
-	return other / da.convert<char>();
+	return Impl::operandOf(left) % right;
 }
 
 
-inline char operator += (char& other, const Var& da)
-	/// Addition assignment operator for adding Var to char
+template <Impl::VarAssignmentTarget T>
+inline T& operator += (T& left, const Var& right)
+	/// Assigns Var(left) + right, converted to T, to left.
 {
-	return other += da.convert<char>();
+	left = (Var(left) + right).convert<T>();
+	return left;
 }
 
 
-inline char operator -= (char& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from char
+template <Impl::VarAssignmentTarget T>
+inline T& operator -= (T& left, const Var& right)
+	/// Assigns Var(left) - right, converted to T, to left.
 {
-	return other -= da.convert<char>();
+	left = (Var(left) - right).convert<T>();
+	return left;
 }
 
 
-inline char operator *= (char& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with char
+template <Impl::VarAssignmentTarget T>
+inline T& operator *= (T& left, const Var& right)
+	/// Assigns Var(left) * right, converted to T, to left.
 {
-	return other *= da.convert<char>();
+	left = (Var(left) * right).convert<T>();
+	return left;
 }
 
 
-inline char operator /= (char& other, const Var& da)
-	/// Division assignment operator for dividing Var with char
+template <Impl::VarAssignmentTarget T>
+inline T& operator /= (T& left, const Var& right)
+	/// Assigns Var(left) / right, converted to T, to left.
 {
-	return other /= da.convert<char>();
+	left = (Var(left) / right).convert<T>();
+	return left;
 }
 
 
-inline bool operator == (const char& other, const Var& da)
-	/// Equality operator for comparing Var with char
+template <Impl::VarAssignmentTarget T>
+inline T& operator %= (T& left, const Var& right)
+	/// Assigns Var(left) % right, converted to T, to left.
 {
-	if (da.isEmpty()) return false;
-	return other == da.convert<char>();
+	left = (Var(left) % right).convert<T>();
+	return left;
 }
-
-
-inline bool operator != (const char& other, const Var& da)
-	/// Inequality operator for comparing Var with char
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<char>();
-}
-
-
-inline bool operator < (const char& other, const Var& da)
-	/// Less than operator for comparing Var with char
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<char>();
-}
-
-
-inline bool operator <= (const char& other, const Var& da)
-	/// Less than or equal operator for comparing Var with char
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<char>();
-}
-
-
-inline bool operator > (const char& other, const Var& da)
-	/// Greater than operator for comparing Var with char
-{
-	if (da.isEmpty())return false;
-	return other > da.convert<char>();
-}
-
-
-inline bool operator >= (const char& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with char
-{
-	if (da.isEmpty())return false;
-	return other >= da.convert<char>();
-}
-
-
-inline Poco::Int8 operator + (const Poco::Int8& other, const Var& da)
-	/// Addition operator for adding Var to Poco::Int8
-{
-	return other + da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator - (const Poco::Int8& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::Int8
-{
-	return other - da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator * (const Poco::Int8& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::Int8
-{
-	return other * da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator / (const Poco::Int8& other, const Var& da)
-	/// Division operator for dividing Var with Poco::Int8
-{
-	return other / da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator += (Poco::Int8& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::Int8
-{
-	return other += da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator -= (Poco::Int8& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::Int8
-{
-	return other -= da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator *= (Poco::Int8& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::Int8
-{
-	return other *= da.convert<Poco::Int8>();
-}
-
-
-inline Poco::Int8 operator /= (Poco::Int8& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::Int8
-{
-	return other /= da.convert<Poco::Int8>();
-}
-
-
-inline bool operator == (const Poco::Int8& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::Int8>();
-}
-
-
-inline bool operator != (const Poco::Int8& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::Int8>();
-}
-
-
-inline bool operator < (const Poco::Int8& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::Int8>();
-}
-
-
-inline bool operator <= (const Poco::Int8& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::Int8>();
-}
-
-
-inline bool operator > (const Poco::Int8& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::Int8>();
-}
-
-
-inline bool operator >= (const Poco::Int8& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::Int8
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::Int8>();
-}
-
-
-inline Poco::UInt8 operator + (const Poco::UInt8& other, const Var& da)
-	/// Addition operator for adding Var to Poco::UInt8
-{
-	return other + da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator - (const Poco::UInt8& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::UInt8
-{
-	return other - da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator * (const Poco::UInt8& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::UInt8
-{
-	return other * da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator / (const Poco::UInt8& other, const Var& da)
-	/// Division operator for dividing Var with Poco::UInt8
-{
-	return other / da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator += (Poco::UInt8& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::UInt8
-{
-	return other += da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator -= (Poco::UInt8& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::UInt8
-{
-	return other -= da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator *= (Poco::UInt8& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::UInt8
-{
-	return other *= da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::UInt8 operator /= (Poco::UInt8& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::UInt8
-{
-	return other /= da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator == (const Poco::UInt8& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator != (const Poco::UInt8& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator < (const Poco::UInt8& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator <= (const Poco::UInt8& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator > (const Poco::UInt8& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::UInt8>();
-}
-
-
-inline bool operator >= (const Poco::UInt8& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::UInt8
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::UInt8>();
-}
-
-
-inline Poco::Int16 operator + (const Poco::Int16& other, const Var& da)
-	/// Addition operator for adding Var to Poco::Int16
-{
-	return other + da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator - (const Poco::Int16& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::Int16
-{
-	return other - da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator * (const Poco::Int16& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::Int16
-{
-	return other * da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator / (const Poco::Int16& other, const Var& da)
-	/// Division operator for dividing Var with Poco::Int16
-{
-	return other / da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator += (Poco::Int16& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::Int16
-{
-	return other += da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator -= (Poco::Int16& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::Int16
-{
-	return other -= da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator *= (Poco::Int16& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::Int16
-{
-	return other *= da.convert<Poco::Int16>();
-}
-
-
-inline Poco::Int16 operator /= (Poco::Int16& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::Int16
-{
-	return other /= da.convert<Poco::Int16>();
-}
-
-
-inline bool operator == (const Poco::Int16& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::Int16>();
-}
-
-
-inline bool operator != (const Poco::Int16& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::Int16>();
-}
-
-
-inline bool operator < (const Poco::Int16& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::Int16>();
-}
-
-
-inline bool operator <= (const Poco::Int16& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::Int16>();
-}
-
-
-inline bool operator > (const Poco::Int16& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::Int16>();
-}
-
-
-inline bool operator >= (const Poco::Int16& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::Int16
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::Int16>();
-}
-
-
-inline Poco::UInt16 operator + (const Poco::UInt16& other, const Var& da)
-	/// Addition operator for adding Var to Poco::UInt16
-{
-	return other + da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator - (const Poco::UInt16& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::UInt16
-{
-	return other - da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator * (const Poco::UInt16& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::UInt16
-{
-	return other * da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator / (const Poco::UInt16& other, const Var& da)
-	/// Division operator for dividing Var with Poco::UInt16
-{
-	return other / da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator += (Poco::UInt16& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::UInt16
-{
-	return other += da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator -= (Poco::UInt16& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::UInt16
-{
-	return other -= da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator *= (Poco::UInt16& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::UInt16
-{
-	return other *= da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::UInt16 operator /= (Poco::UInt16& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::UInt16
-{
-	return other /= da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator == (const Poco::UInt16& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator != (const Poco::UInt16& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator < (const Poco::UInt16& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator <= (const Poco::UInt16& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator > (const Poco::UInt16& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::UInt16>();
-}
-
-
-inline bool operator >= (const Poco::UInt16& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::UInt16
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::UInt16>();
-}
-
-
-inline Poco::Int32 operator + (const Poco::Int32& other, const Var& da)
-	/// Addition operator for adding Var to Poco::Int32
-{
-	return other + da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator - (const Poco::Int32& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::Int32
-{
-	return other - da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator * (const Poco::Int32& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::Int32
-{
-	return other * da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator / (const Poco::Int32& other, const Var& da)
-	/// Division operator for dividing Var with Poco::Int32
-{
-	return other / da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator += (Poco::Int32& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::Int32
-{
-	return other += da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator -= (Poco::Int32& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::Int32
-{
-	return other -= da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator *= (Poco::Int32& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::Int32
-{
-	return other *= da.convert<Poco::Int32>();
-}
-
-
-inline Poco::Int32 operator /= (Poco::Int32& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::Int32
-{
-	return other /= da.convert<Poco::Int32>();
-}
-
-
-inline bool operator == (const Poco::Int32& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::Int32>();
-}
-
-
-inline bool operator != (const Poco::Int32& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::Int32>();
-}
-
-
-inline bool operator < (const Poco::Int32& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::Int32>();
-}
-
-
-inline bool operator <= (const Poco::Int32& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::Int32>();
-}
-
-
-inline bool operator > (const Poco::Int32& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::Int32>();
-}
-
-
-inline bool operator >= (const Poco::Int32& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::Int32
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::Int32>();
-}
-
-
-inline Poco::UInt32 operator + (const Poco::UInt32& other, const Var& da)
-	/// Addition operator for adding Var to Poco::UInt32
-{
-	return other + da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator - (const Poco::UInt32& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::UInt32
-{
-	return other - da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator * (const Poco::UInt32& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::UInt32
-{
-	return other * da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator / (const Poco::UInt32& other, const Var& da)
-	/// Division operator for dividing Var with Poco::UInt32
-{
-	return other / da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator += (Poco::UInt32& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::UInt32
-{
-	return other += da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator -= (Poco::UInt32& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::UInt32
-{
-	return other -= da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator *= (Poco::UInt32& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::UInt32
-{
-	return other *= da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::UInt32 operator /= (Poco::UInt32& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::UInt32
-{
-	return other /= da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator == (const Poco::UInt32& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator != (const Poco::UInt32& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator < (const Poco::UInt32& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator <= (const Poco::UInt32& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator > (const Poco::UInt32& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::UInt32>();
-}
-
-
-inline bool operator >= (const Poco::UInt32& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::UInt32
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::UInt32>();
-}
-
-
-inline Poco::Int64 operator + (const Poco::Int64& other, const Var& da)
-	/// Addition operator for adding Var to Poco::Int64
-{
-	return other + da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator - (const Poco::Int64& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::Int64
-{
-	return other - da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator * (const Poco::Int64& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::Int64
-{
-	return other * da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator / (const Poco::Int64& other, const Var& da)
-	/// Division operator for dividing Var with Poco::Int64
-{
-	return other / da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator += (Poco::Int64& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::Int64
-{
-	return other += da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator -= (Poco::Int64& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::Int64
-{
-	return other -= da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator *= (Poco::Int64& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::Int64
-{
-	return other *= da.convert<Poco::Int64>();
-}
-
-
-inline Poco::Int64 operator /= (Poco::Int64& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::Int64
-{
-	return other /= da.convert<Poco::Int64>();
-}
-
-
-inline bool operator == (const Poco::Int64& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::Int64>();
-}
-
-
-inline bool operator != (const Poco::Int64& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::Int64>();
-}
-
-
-inline bool operator < (const Poco::Int64& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::Int64>();
-}
-
-
-inline bool operator <= (const Poco::Int64& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::Int64>();
-}
-
-
-inline bool operator > (const Poco::Int64& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::Int64>();
-}
-
-
-inline bool operator >= (const Poco::Int64& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::Int64
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::Int64>();
-}
-
-
-inline Poco::UInt64 operator + (const Poco::UInt64& other, const Var& da)
-	/// Addition operator for adding Var to Poco::UInt64
-{
-	return other + da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator - (const Poco::UInt64& other, const Var& da)
-	/// Subtraction operator for subtracting Var from Poco::UInt64
-{
-	return other - da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator * (const Poco::UInt64& other, const Var& da)
-	/// Multiplication operator for multiplying Var with Poco::UInt64
-{
-	return other * da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator / (const Poco::UInt64& other, const Var& da)
-	/// Division operator for dividing Var with Poco::UInt64
-{
-	return other / da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator += (Poco::UInt64& other, const Var& da)
-	/// Addition assignment operator for adding Var to Poco::UInt64
-{
-	return other += da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator -= (Poco::UInt64& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from Poco::UInt64
-{
-	return other -= da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator *= (Poco::UInt64& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with Poco::UInt64
-{
-	return other *= da.convert<Poco::UInt64>();
-}
-
-
-inline Poco::UInt64 operator /= (Poco::UInt64& other, const Var& da)
-	/// Division assignment operator for dividing Var with Poco::UInt64
-{
-	return other /= da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator == (const Poco::UInt64& other, const Var& da)
-	/// Equality operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator != (const Poco::UInt64& other, const Var& da)
-	/// Inequality operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator < (const Poco::UInt64& other, const Var& da)
-	/// Less than operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator <= (const Poco::UInt64& other, const Var& da)
-	/// Less than or equal operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator > (const Poco::UInt64& other, const Var& da)
-	/// Greater than operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<Poco::UInt64>();
-}
-
-
-inline bool operator >= (const Poco::UInt64& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with Poco::UInt64
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<Poco::UInt64>();
-}
-
-
-inline float operator + (const float& other, const Var& da)
-	/// Addition operator for adding Var to float
-{
-	return other + da.convert<float>();
-}
-
-
-inline float operator - (const float& other, const Var& da)
-	/// Subtraction operator for subtracting Var from float
-{
-	return other - da.convert<float>();
-}
-
-
-inline float operator * (const float& other, const Var& da)
-	/// Multiplication operator for multiplying Var with float
-{
-	return other * da.convert<float>();
-}
-
-
-inline float operator / (const float& other, const Var& da)
-	/// Division operator for dividing Var with float
-{
-	return other / da.convert<float>();
-}
-
-
-inline float operator += (float& other, const Var& da)
-	/// Addition assignment operator for adding Var to float
-{
-	return other += da.convert<float>();
-}
-
-
-inline float operator -= (float& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from float
-{
-	return other -= da.convert<float>();
-}
-
-
-inline float operator *= (float& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with float
-{
-	return other *= da.convert<float>();
-}
-
-
-inline float operator /= (float& other, const Var& da)
-	/// Division assignment operator for dividing Var with float
-{
-	return other /= da.convert<float>();
-}
-
-
-inline bool operator == (const float& other, const Var& da)
-	/// Equality operator for comparing Var with float
-{
-	if (da.isEmpty()) return false;
-	// CodeQL [cpp/float-equality]: intentional exact comparison in dynamic type system
-	return other == da.convert<float>();
-}
-
-
-inline bool operator != (const float& other, const Var& da)
-	/// Inequality operator for comparing Var with float
-{
-	if (da.isEmpty()) return true;
-	// CodeQL [cpp/float-equality]: intentional exact comparison in dynamic type system
-	return other != da.convert<float>();
-}
-
-
-inline bool operator < (const float& other, const Var& da)
-	/// Less than operator for comparing Var with float
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<float>();
-}
-
-
-inline bool operator <= (const float& other, const Var& da)
-	/// Less than or equal operator for comparing Var with float
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<float>();
-}
-
-
-inline bool operator > (const float& other, const Var& da)
-	/// Greater than operator for comparing Var with float
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<float>();
-}
-
-
-inline bool operator >= (const float& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with float
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<float>();
-}
-
-
-inline double operator + (const double& other, const Var& da)
-	/// Addition operator for adding Var to double
-{
-	return other + da.convert<double>();
-}
-
-
-inline double operator - (const double& other, const Var& da)
-	/// Subtraction operator for subtracting Var from double
-{
-	return other - da.convert<double>();
-}
-
-
-inline double operator * (const double& other, const Var& da)
-	/// Multiplication operator for multiplying Var with double
-{
-	return other * da.convert<double>();
-}
-
-
-inline double operator / (const double& other, const Var& da)
-	/// Division operator for dividing Var with double
-{
-	return other / da.convert<double>();
-}
-
-
-inline double operator += (double& other, const Var& da)
-	/// Addition assignment operator for adding Var to double
-{
-	return other += da.convert<double>();
-}
-
-
-inline double operator -= (double& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from double
-{
-	return other -= da.convert<double>();
-}
-
-
-inline double operator *= (double& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with double
-{
-	return other *= da.convert<double>();
-}
-
-
-inline double operator /= (double& other, const Var& da)
-	/// Division assignment operator for dividing Var with double
-{
-	return other /= da.convert<double>();
-}
-
-
-inline bool operator == (const double& other, const Var& da)
-	/// Equality operator for comparing Var with double
-{
-	if (da.isEmpty()) return false;
-	// CodeQL [cpp/float-equality]: intentional exact comparison in dynamic type system
-	return other == da.convert<double>();
-}
-
-
-inline bool operator != (const double& other, const Var& da)
-	/// Inequality operator for comparing Var with double
-{
-	if (da.isEmpty()) return true;
-	// CodeQL [cpp/float-equality]: intentional exact comparison in dynamic type system
-	return other != da.convert<double>();
-}
-
-
-inline bool operator < (const double& other, const Var& da)
-	/// Less than operator for comparing Var with double
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<double>();
-}
-
-
-inline bool operator <= (const double& other, const Var& da)
-	/// Less than or equal operator for comparing Var with double
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<double>();
-}
-
-
-inline bool operator > (const double& other, const Var& da)
-	/// Greater than operator for comparing Var with double
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<double>();
-}
-
-
-inline bool operator >= (const double& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with double
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<double>();
-}
-
-
-inline bool operator == (const bool& other, const Var& da)
-	/// Equality operator for comparing Var with bool
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<bool>();
-}
-
-
-inline bool operator != (const bool& other, const Var& da)
-	/// Inequality operator for comparing Var with bool
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<bool>();
-}
-
-
-inline bool operator == (const std::string& other, const Var& da)
-	/// Equality operator for comparing Var with std::string
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<std::string>();
-}
-
-
-inline bool operator != (const std::string& other, const Var& da)
-	/// Inequality operator for comparing Var with std::string
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<std::string>();
-}
-
-
-inline bool operator == (const UTF16String& other, const Var& da)
-	/// Equality operator for comparing Var with UTF16String
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<UTF16String>();
-}
-
-
-inline bool operator != (const UTF16String& other, const Var& da)
-	/// Inequality operator for comparing Var with UTF16String
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<UTF16String>();
-}
-
-
-inline bool operator == (const char* other, const Var& da)
-	/// Equality operator for comparing Var with const char*
-{
-	if (da.isEmpty()) return false;
-	return da.convert<std::string>() == other;
-}
-
-
-inline bool operator != (const char* other, const Var& da)
-	/// Inequality operator for comparing Var with const char*
-{
-	if (da.isEmpty()) return true;
-	return da.convert<std::string>() != other;
-}
-
-
-#ifndef POCO_INT64_IS_LONG
-
-
-inline long operator + (const long& other, const Var& da)
-	/// Addition operator for adding Var to long
-{
-	return other + da.convert<long>();
-}
-
-
-inline long operator - (const long& other, const Var& da)
-	/// Subtraction operator for subtracting Var from long
-{
-	return other - da.convert<long>();
-}
-
-
-inline long operator * (const long& other, const Var& da)
-	/// Multiplication operator for multiplying Var with long
-{
-	return other * da.convert<long>();
-}
-
-
-inline long operator / (const long& other, const Var& da)
-	/// Division operator for dividing Var with long
-{
-	return other / da.convert<long>();
-}
-
-
-inline long operator += (long& other, const Var& da)
-	/// Addition assignment operator for adding Var to long
-{
-	return other += da.convert<long>();
-}
-
-
-inline long operator -= (long& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from long
-{
-	return other -= da.convert<long>();
-}
-
-
-inline long operator *= (long& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with long
-{
-	return other *= da.convert<long>();
-}
-
-
-inline long operator /= (long& other, const Var& da)
-	/// Division assignment operator for dividing Var with long
-{
-	return other /= da.convert<long>();
-}
-
-
-inline bool operator == (const long& other, const Var& da)
-	/// Equality operator for comparing Var with long
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<long>();
-}
-
-
-inline bool operator != (const long& other, const Var& da)
-	/// Inequality operator for comparing Var with long
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<long>();
-}
-
-
-inline bool operator < (const long& other, const Var& da)
-	/// Less than operator for comparing Var with long
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<long>();
-}
-
-
-inline bool operator <= (const long& other, const Var& da)
-	/// Less than or equal operator for comparing Var with long
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<long>();
-}
-
-
-inline bool operator > (const long& other, const Var& da)
-	/// Greater than operator for comparing Var with long
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<long>();
-}
-
-
-inline bool operator >= (const long& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with long
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<long>();
-}
-
-
-inline unsigned long operator + (const unsigned long& other, const Var& da)
-	/// Addition operator for adding Var to unsigned long
-{
-	return other + da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator - (const unsigned long& other, const Var& da)
-	/// Subtraction operator for subtracting Var from unsigned long
-{
-	return other - da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator * (const unsigned long& other, const Var& da)
-	/// Multiplication operator for multiplying Var with unsigned long
-{
-	return other * da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator / (const unsigned long& other, const Var& da)
-	/// Division operator for dividing Var with unsigned long
-{
-	return other / da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator += (unsigned long& other, const Var& da)
-	/// Addition assignment operator for adding Var to unsigned long
-{
-	return other += da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator -= (unsigned long& other, const Var& da)
-	/// Subtraction assignment operator for subtracting Var from unsigned long
-{
-	return other -= da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator *= (unsigned long& other, const Var& da)
-	/// Multiplication assignment operator for multiplying Var with unsigned long
-{
-	return other *= da.convert<unsigned long>();
-}
-
-
-inline unsigned long operator /= (unsigned long& other, const Var& da)
-	/// Division assignment operator for dividing Var with unsigned long
-{
-	return other /= da.convert<unsigned long>();
-}
-
-
-inline bool operator == (const unsigned long& other, const Var& da)
-	/// Equality operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return false;
-	return other == da.convert<unsigned long>();
-}
-
-
-inline bool operator != (const unsigned long& other, const Var& da)
-	/// Inequality operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return true;
-	return other != da.convert<unsigned long>();
-}
-
-
-inline bool operator < (const unsigned long& other, const Var& da)
-	/// Less than operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return false;
-	return other < da.convert<unsigned long>();
-}
-
-
-inline bool operator <= (const unsigned long& other, const Var& da)
-	/// Less than or equal operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return false;
-	return other <= da.convert<unsigned long>();
-}
-
-
-inline bool operator > (const unsigned long& other, const Var& da)
-	/// Greater than operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return false;
-	return other > da.convert<unsigned long>();
-}
-
-
-inline bool operator >= (const unsigned long& other, const Var& da)
-	/// Greater than or equal operator for comparing Var with unsigned long
-{
-	if (da.isEmpty()) return false;
-	return other >= da.convert<unsigned long>();
-}
-
-
-#endif // POCO_INT64_IS_LONG
 
 
 } // namespace Poco::Dynamic

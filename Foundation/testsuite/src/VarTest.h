@@ -158,6 +158,18 @@ public:
 	void testStructEraseIf();
 	void testPairToStringIsConst();
 	void testStructAndPairCastMessages();
+	void testOperatorReturnTypes();
+	void testArithmeticTable();
+	void testComparisonTable();
+	void testOperatorsWithBuiltinOperand();
+	void testArithmeticOfMixedVars();
+	void testIntegerArithmeticIsChecked();
+	void testDivisionByZero();
+	void testModuloOperator();
+	void testIncrementAndDecrement();
+	void testComparisonOrder();
+	void testSortMixedValues();
+	void testNumberWithTypeIdOfAnotherLibrary();
 
 	void setUp();
 	void tearDown();
@@ -329,14 +341,14 @@ private:
 		assertTrue (val != da);
 		assertTrue (!(val == da));
 		assertTrue (!(da == val));
-		assertTrue (!(da < val));
+		assertTrue (da < val);
 		assertTrue (!(val < da));
 		assertTrue (!(da > val));
-		assertTrue (!(val > da));
-		assertTrue (!(da <= val));
+		assertTrue (val > da);
+		assertTrue (da <= val);
 		assertTrue (!(val <= da));
 		assertTrue (!(da >= val));
-		assertTrue (!(val >= da));
+		assertTrue (val >= da);
 	}
 
 	template <typename C>
@@ -374,7 +386,7 @@ private:
 				assertTrue (*it == 1);
 				break;
 			case 2:
-				assertTrue (*it == 2);
+				assertTrue (*it == "2");
 				break;
 			case 3:
 				assertTrue (*it == 3.5);
