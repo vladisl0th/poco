@@ -22,6 +22,7 @@
 #include "Poco/Types.h"
 #include "Poco/NumberFormatter.h"
 #include "Poco/NumberParser.h"
+#include "Poco/NumericString.h"
 #include "Poco/DateTime.h"
 #include "Poco/Timestamp.h"
 #include "Poco/LocalDateTime.h"
@@ -49,6 +50,8 @@
 #include <cmath>
 #include <cstdint>
 #include <array>
+#include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
@@ -255,9 +258,42 @@ template <typename To, typename From>
 
 
 template <typename To>
+[[noreturn]] void throwIntegerParseError(const std::string& str)
+	/// Throws the exception for a string that NumberParser cannot parse as a 64-bit
+	/// integer: a RangeException if str is a decimal integer outside the range of
+	/// Int64 (for a signed To or a negative number) or UInt64, otherwise a SyntaxException.
+{
+	const auto isSpace = [](char ch) { return std::isspace(static_cast<unsigned char>(ch)) != 0; };
+	std::string_view text(str);
+	while (!text.empty() && isSpace(text.front())) text.remove_prefix(1);
+	while (!text.empty() && isSpace(text.back())) text.remove_suffix(1);
+	const bool negative = !text.empty() && text.front() == '-';
+	if (!text.empty() && (negative || text.front() == '+')) text.remove_prefix(1);
+	// As in NumberParser, a digit follows the sign, and ',' thousand separators are skipped.
+	if (!text.empty() && std::isdigit(static_cast<unsigned char>(text.front())))
+	{
+		std::string number(negative ? "-" : "");
+		for (const char ch: text)
+		{
+			if (ch != ',') number.push_back(ch);
+		}
+		const auto isOutOfRange = [&number](auto value)
+		{
+			const auto [ptr, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
+			return ec == std::errc::result_out_of_range && ptr == number.data() + number.size();
+		};
+		if ((std::is_signed_v<To> || negative) ? isOutOfRange(Int64{0}) : isOutOfRange(UInt64{0}))
+			throw RangeException("string -> " + Poco::demangle<To>(), str);
+	}
+	throw SyntaxException("string -> " + Poco::demangle<To>(), str);
+}
+
+
+template <typename To>
 [[nodiscard]] To parseNumber(const std::string& str)
-	/// Parses str with NumberParser at the width and signedness of To and
-	/// converts the result to To with convertNumber().
+	/// Parses str with NumberParser and converts the result to To with convertNumber():
+	/// an integer at 64 bits of the signedness of To (a negative number for an unsigned
+	/// To as Int64, so that -0 converts to 0), a floating-point number as double.
 	///
 	/// Throws a SyntaxException if str is not a number, and a RangeException
 	/// if the number does not fit into To.
@@ -265,15 +301,27 @@ template <typename To>
 	static_assert(NumericValue<To>, "parseNumber() requires a numeric type");
 
 	if constexpr (std::is_floating_point_v<To>)
+	{
 		return convertNumber<To>(NumberParser::parseFloat(str));
-	else if constexpr (std::is_signed_v<To> && sizeof(To) <= sizeof(int))
-		return convertNumber<To>(NumberParser::parse(str));
-	else if constexpr (std::is_signed_v<To>)
-		return convertNumber<To>(NumberParser::parse64(str));
-	else if constexpr (sizeof(To) <= sizeof(unsigned))
-		return convertNumber<To>(NumberParser::parseUnsigned(str));
+	}
 	else
-		return convertNumber<To>(NumberParser::parseUnsigned64(str));
+	{
+		std::conditional_t<std::is_signed_v<To>, Int64, UInt64> value = 0;
+		bool parsed = false;
+		if constexpr (std::is_signed_v<To>)
+			parsed = NumberParser::tryParse64(str, value);
+		else
+			parsed = NumberParser::tryParseUnsigned64(str, value);
+		if (parsed) return convertNumber<To>(value);
+
+		if constexpr (!std::is_signed_v<To>)
+		{
+			// The unsigned parse rejects every '-'.
+			Int64 negative = 0;
+			if (NumberParser::tryParse64(str, negative)) return convertNumber<To>(negative);
+		}
+		throwIntegerParseError<To>(str);
+	}
 }
 
 
@@ -1155,7 +1203,7 @@ template <Impl::NumericValue T>
 class VarHolderImpl<T>: public VarHolder
 	/// The VarHolder for the arithmetic types other than bool and the character types.
 	/// It converts to the other arithmetic types with Impl::convertNumber().
-	/// A 64-bit integer also converts to the time values as microseconds since the epoch.
+	/// An integer also converts to the time values as microseconds since the epoch.
 {
 public:
 	explicit VarHolderImpl(T val): _val(val)
@@ -1252,10 +1300,19 @@ public:
 	void convert(std::string& val) const override
 	{
 		// NumberFormatter has no overload for long double.
-		if constexpr (std::is_same_v<T, long double>)
+		if constexpr (FORMATS_WITH_TO_CHARS)
+		{
+			val.clear();
+			appendLongDouble(val);
+		}
+		else if constexpr (std::is_same_v<T, long double>)
+		{
 			val = NumberFormatter::format(Impl::convertNumber<double>(_val));
+		}
 		else
+		{
 			val = NumberFormatter::format(_val);
+		}
 	}
 
 	void convert(Poco::UTF16String& val) const override
@@ -1283,7 +1340,9 @@ public:
 				return;
 			}
 		}
-		if constexpr (std::is_same_v<T, long double>)
+		if constexpr (FORMATS_WITH_TO_CHARS)
+			appendLongDouble(json);
+		else if constexpr (std::is_same_v<T, long double>)
 			NumberFormatter::append(json, Impl::convertNumber<double>(_val));
 		else
 			NumberFormatter::append(json, _val);
@@ -1344,7 +1403,26 @@ public:
 	}
 
 private:
-	static constexpr bool HOLDS_EPOCH_MICROSECONDS = std::is_integral_v<T> && sizeof(T) == sizeof(Int64);
+	static constexpr bool HOLDS_EPOCH_MICROSECONDS = std::is_integral_v<T>;
+
+#ifdef POCO_HAS_LONG_DOUBLE_CHARCONV
+	static constexpr bool FORMATS_WITH_TO_CHARS =
+		std::is_same_v<T, long double> && std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits;
+#else
+	static constexpr bool FORMATS_WITH_TO_CHARS = false;
+#endif
+
+	void appendLongDouble([[maybe_unused]] std::string& str) const
+		/// Appends the value in the notation of a double of the same magnitude,
+		/// with the digits that convert back to the same long double.
+		/// Called only if FORMATS_WITH_TO_CHARS is true.
+	{
+#ifdef POCO_HAS_LONG_DOUBLE_CHARCONV
+		char buffer[POCO_MAX_FLT_STRING_LEN];
+		longDoubleToStr(buffer, POCO_MAX_FLT_STRING_LEN, _val);
+		str.append(buffer);
+#endif
+	}
 
 	T _val;
 };

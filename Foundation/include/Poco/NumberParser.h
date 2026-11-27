@@ -30,9 +30,16 @@ class Foundation_API NumberParser
 	/// The NumberParser class provides static methods
 	/// for parsing numbers out of strings.
 	///
-	/// Note that leading or trailing whitespace is not allowed
-	/// in the string. Poco::trim() or Poco::trimInPlace()
-	/// can be used to remove leading or trailing whitespace.
+	/// All methods that parse a number follow the same rules:
+	///
+	///   - Leading and trailing whitespace is skipped.
+	///   - Decimal integers and floating-point numbers may contain thousand separators,
+	///     which are skipped without a check of their positions. Hexadecimal and octal
+	///     numbers do not accept them.
+	///   - A floating-point number may end with one 'f' or 'F' suffix, as the C literal 1.5f;
+	///     an 'f' anywhere else makes it invalid. An integer takes no suffix.
+	///   - The separators are the arguments, not those of the locale, and the result
+	///     does not depend on LC_NUMERIC.
 {
 public:
 	static constexpr unsigned short NUM_BASE_OCT = 010;

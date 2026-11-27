@@ -15,25 +15,27 @@
 #include "Poco/Bugcheck.h"
 #include "Poco/NumericString.h"
 
-#ifndef POCO_HAS_FLOAT_CHARCONV
 // +++ double conversion +++
 // Unity-build: .cc files are #included directly, not compiled separately.
 // The namespace rename avoids symbol collisions if the application also
 // links a standalone double-conversion library.
+// The string-to-double part is also needed with std::from_chars, which
+// gives no value for a number outside the range of the type.
 #define double_conversion poco_double_conversion
 #define UNIMPLEMENTED poco_bugcheck
 #include "double-conversion.h"
 #include "cached-powers.cc"
-#include "bignum-dtoa.cc"
 #include "bignum.cc"
+#include "strtod.cc"
+#include "string-to-double.cc"
+#ifndef POCO_HAS_FLOAT_CHARCONV
+#include "bignum-dtoa.cc"
 #include "fast-dtoa.cc"
 #include "fixed-dtoa.cc"
-#include "strtod.cc"
 #include "double-to-string.cc"
-#include "string-to-double.cc"
+#endif // !POCO_HAS_FLOAT_CHARCONV
 // --- double conversion ---
 poco_static_assert(POCO_MAX_FLT_STRING_LEN == double_conversion::kMaxSignificantDecimalDigits);
-#endif // !POCO_HAS_FLOAT_CHARCONV
 
 #include "Poco/String.h"
 #include <cctype>
@@ -416,6 +418,16 @@ void doubleToFixedStr(char* buffer, int bufferSize, double value, int precision)
 	adjustPrecision(buffer, ptr, precision);
 }
 
+
+#ifdef POCO_HAS_LONG_DOUBLE_CHARCONV
+
+void longDoubleToStr(char* buffer, int bufferSize, long double value, int lowDec, int highDec)
+{
+	toShortestStr(buffer, bufferSize, value, lowDec, highDec);
+}
+
+#endif // POCO_HAS_LONG_DOUBLE_CHARCONV
+
 #else // !POCO_HAS_FLOAT_CHARCONV
 
 void doubleToStr(char* buffer, int bufferSize, double value, int lowDec, int highDec)
@@ -478,7 +490,7 @@ T strToFloatImpl(const char* str, const char* inf, const char* nan)
 	if (str == end) return std::numeric_limits<T>::quiet_NaN();
 
 	const bool negative = (*str == '-');
-	const char* const p = negative ? str + 1 : str;
+	const char* const p = (negative || *str == '+') ? str + 1 : str;
 	const std::size_t plen = static_cast<std::size_t>(end - p);
 
 	// Check for exact inf/nan match (must consume entire remaining string).
@@ -495,17 +507,29 @@ T strToFloatImpl(const char* str, const char* inf, const char* nan)
 	if (plen > 0 && std::isalpha(static_cast<unsigned char>(*p)))
 		return std::numeric_limits<T>::quiet_NaN();
 
+	// A second sign is not a number.
+	if (p < end && (*p == '-' || *p == '+'))
+		return std::numeric_limits<T>::quiet_NaN();
+
 	T result{};
-	const auto [ptr, ec] = std::from_chars(str, end, result);
+	// std::from_chars does not accept a '+' sign, which double-conversion accepts.
+	const auto [ptr, ec] = std::from_chars(negative ? str : p, end, result);
 	if (ptr != end)
 		return std::numeric_limits<T>::quiet_NaN();
 	if (ec == std::errc())
 		return result;
-	// errc::result_out_of_range means underflow or overflow.
-	// from_chars may leave result unmodified on range error (GCC behavior),
-	// so fall back to strtod which correctly returns 0 or +/-HUGE_VAL.
+	// from_chars leaves result unmodified for underflow or overflow. double-conversion
+	// returns zero or infinity with the sign; std::strtod would depend on LC_NUMERIC.
 	if (ec == std::errc::result_out_of_range)
-		return static_cast<T>(std::strtod(str, nullptr));
+	{
+		const double_conversion::StringToDoubleConverter converter(
+			double_conversion::StringToDoubleConverter::NO_FLAGS, 0.0, std::numeric_limits<double>::quiet_NaN(), inf, nan);
+		int processed = 0;
+		if constexpr (std::is_same_v<T, float>)
+			return converter.StringToFloat(str, static_cast<int>(end - str), &processed);
+		else
+			return converter.StringToDouble(str, static_cast<int>(end - str), &processed);
+	}
 	return std::numeric_limits<T>::quiet_NaN();
 }
 
@@ -554,10 +578,9 @@ double strToDouble(const char* str, const char* inf, const char* nan)
 namespace {
 
 /// Common implementation for string-to-float/double overloads.
-/// Strips whitespace, thousand separators, and the 'f' suffix, replaces
-/// the decimal separator, then delegates to the char* parsing overload.
-/// The 'f' suffix stripping allows C/C++ float literals ("1.23f") to be
-/// parsed. It is also applied for double parsing for backward compatibility.
+/// Strips whitespace and thousand separators, replaces the decimal separator,
+/// removes the 'f' suffix of a C/C++ float literal ("1.23f"), then delegates
+/// to the char* parsing overload.
 template <typename T, typename ParseFn>
 bool strToFloatImpl(const std::string& str, T& result, char decSep, char thSep,
 	const char* inf, const char* nan, ParseFn parseFn)
@@ -567,8 +590,13 @@ bool strToFloatImpl(const std::string& str, T& result, char decSep, char thSep,
 	std::string tmp(str);
 	trimInPlace(tmp);
 	removeInPlace(tmp, thSep);
-	removeInPlace(tmp, 'f');
 	replaceInPlace(tmp, decSep, '.');
+	// As in a C literal, the suffix follows a digit or the decimal point, so "inf" keeps its 'f'.
+	if (tmp.size() > 1 && (tmp.back() == 'f' || tmp.back() == 'F') &&
+		(std::isdigit(static_cast<unsigned char>(tmp[tmp.size() - 2])) || tmp[tmp.size() - 2] == '.'))
+	{
+		tmp.pop_back();
+	}
 	result = parseFn(tmp.c_str(), inf, nan);
 	return !FPEnvironment::isInfinite(result) &&
 		!FPEnvironment::isNaN(result);

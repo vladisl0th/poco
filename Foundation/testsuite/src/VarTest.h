@@ -127,6 +127,7 @@ public:
 	void testStringToTimeUsesZoneOffset();
 	void testEmptyUTF16StringIsFalse();
 	void testEpochMicrosecondsOutsideDateTimeRange();
+	void testEveryIntegerTypeConvertsToTimeValues();
 	void testNegativeEpochToUnsigned();
 	void testIsArrayOnlyForContainers();
 	void testCharConvertsAsUnsignedByte();
@@ -135,9 +136,11 @@ public:
 	void testTimeValuesKeepFractionalSeconds();
 	void testBoolIsNotNumeric();
 	void testStringToNumberIsConsistent();
+	void testStringToIntegerRange();
 	void testInfinityConvertsToFloat();
 	void testEnumConvertsAsUnderlyingType();
 	void testLongDouble();
+	void testLongDoubleToString();
 	void testNumericConversionBoundaries();
 	void testConstElementAccessDoesNotInsert();
 	void testConstElementAccessFromThreads();

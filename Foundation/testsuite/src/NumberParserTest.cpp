@@ -18,7 +18,11 @@
 #include "Poco/Stopwatch.h"
 #include <iostream>
 #include <iomanip>
+#include <clocale>
+#include <cmath>
 #include <cstdio>
+#include <initializer_list>
+#include <string>
 
 
 using Poco::NumberParser;
@@ -37,6 +41,59 @@ using Poco::UInt64;
 using Poco::format;
 using Poco::decimalSeparator;
 using Poco::thousandSeparator;
+
+
+namespace {
+
+
+class NumericLocale
+	/// Sets LC_NUMERIC to the first of the given locales that is available and
+	/// restores the previous one when it is destroyed.
+{
+public:
+	explicit NumericLocale(std::initializer_list<const char*> names);
+	~NumericLocale();
+
+	NumericLocale() = delete;
+	NumericLocale(const NumericLocale&) = delete;
+	NumericLocale& operator = (const NumericLocale&) = delete;
+
+	[[nodiscard]] bool isSet() const;
+		/// Returns true if one of the locales was set.
+
+private:
+	std::string _previous;
+	bool _set = false;
+};
+
+
+NumericLocale::NumericLocale(std::initializer_list<const char*> names):
+	_previous(std::setlocale(LC_NUMERIC, nullptr))
+{
+	for (const char* name: names)
+	{
+		if (std::setlocale(LC_NUMERIC, name) != nullptr)
+		{
+			_set = true;
+			break;
+		}
+	}
+}
+
+
+NumericLocale::~NumericLocale()
+{
+	std::setlocale(LC_NUMERIC, _previous.c_str());
+}
+
+
+bool NumericLocale::isSet() const
+{
+	return _set;
+}
+
+
+} // namespace
 
 
 NumberParserTest::NumberParserTest(const std::string& name): CppUnit::TestCase(name)
@@ -349,12 +406,12 @@ void NumberParserTest::testParseErrorMessages()
 
 	try
 	{
-		(void) NumberParser::parse("2 ");
+		(void) NumberParser::parse("2x ");
 		failmsg("must throw SyntaxException");
 	}
 	catch (SyntaxException& e)
 	{
-		assertMessageEqual("Not a valid integer: '2 '", e.message());
+		assertMessageEqual("Not a valid integer: '2x '", e.message());
 	}
 
 	try
@@ -453,6 +510,118 @@ void NumberParserTest::testParseErrorMessages()
 }
 
 
+void NumberParserTest::testWhiteSpaceAroundNumbers()
+{
+	assertEqual (7, NumberParser::parse("7 "));
+	assertEqual (-7, NumberParser::parse("\t-7\n"));
+	assertEqual (1000, NumberParser::parse(" 1,000 "));
+	assertEqual (7u, NumberParser::parseUnsigned(" 7 "));
+	assertEqual (0x1Fu, NumberParser::parseHex("1F "));
+	assertEqual (0x1Fu, NumberParser::parseHex(" 0x1F\t"));
+	assertEqual (017u, NumberParser::parseOct(" 17 "));
+#if defined(POCO_HAVE_INT64)
+	assertTrue (NumberParser::parse64(" -5000000000 ") == -5000000000LL);
+	assertTrue (NumberParser::parseUnsigned64("5000000000 ") == 5000000000ULL);
+	assertTrue (NumberParser::parseHex64("0X1F ") == 0x1F);
+	assertTrue (NumberParser::parseOct64("17 ") == 017);
+#endif
+#ifndef POCO_NO_FPENVIRONMENT
+	assertEqual (1.5, NumberParser::parseFloat(" 1.5 "));
+#endif
+
+	int i = 0;
+	assertFalse (NumberParser::tryParse("1 1", i));
+	assertFalse (NumberParser::tryParse("- 7", i));
+	assertFalse (NumberParser::tryParse(" ", i));
+	unsigned u = 0;
+	assertFalse (NumberParser::tryParseHex("0x 1F", u));
+	assertFalse (NumberParser::tryParseHex("0x ", u));
+	assertFalse (NumberParser::tryParseOct("1 7", u));
+}
+
+
+void NumberParserTest::testFloatSuffix()
+{
+#ifndef POCO_NO_FPENVIRONMENT
+	assertEqual (1.5, NumberParser::parseFloat("1.5f"));
+	assertEqual (1.5, NumberParser::parseFloat("1.5F"));
+	assertEqual (-0.5, NumberParser::parseFloat(" -0.5f "));
+	assertEqual (1000.0, NumberParser::parseFloat("1e3f"));
+	assertEqual (2.0, NumberParser::parseFloat("2f"));
+	assertEqual (1.0, NumberParser::parseFloat("1.f"));
+	assertEqual (1.5, NumberParser::parseFloat("1,5f", ',', '.'));
+
+	double d = 0;
+	assertFalse (NumberParser::tryParseFloat("1f5", d));
+	assertFalse (NumberParser::tryParseFloat("f1", d));
+	assertFalse (NumberParser::tryParseFloat("1.2ff", d));
+	assertFalse (NumberParser::tryParseFloat("1.5 f", d));
+	assertFalse (NumberParser::tryParseFloat("1.5fF", d));
+	assertFalse (NumberParser::tryParseFloat("f", d));
+	assertFalse (NumberParser::tryParseFloat("inf", d));
+#endif
+
+	int i = 0;
+	assertFalse (NumberParser::tryParse("7f", i));
+	unsigned u = 0;
+	assertFalse (NumberParser::tryParseUnsigned("7f", u));
+	assertFalse (NumberParser::tryParseOct("7f", u));
+	assertEqual (0x7Fu, NumberParser::parseHex("7f"));
+#if defined(POCO_HAVE_INT64)
+	Int64 i64 = 0;
+	assertFalse (NumberParser::tryParse64("7f", i64));
+	UInt64 u64 = 0;
+	assertFalse (NumberParser::tryParseUnsigned64("7F", u64));
+#endif
+}
+
+
+void NumberParserTest::testFloatSignAndRange()
+{
+#ifndef POCO_NO_FPENVIRONMENT
+	assertEqual (1.5, NumberParser::parseFloat("+1.5"));
+	assertEqual (1.5, NumberParser::parseFloat(" +1.5 "));
+	double d = 0;
+	assertFalse (NumberParser::tryParseFloat("+-1.5", d));
+	assertFalse (NumberParser::tryParseFloat("-+1.5", d));
+	assertFalse (NumberParser::tryParseFloat("++1.5", d));
+	assertFalse (NumberParser::tryParseFloat("+", d));
+
+	d = NumberParser::parseFloat("1.5e-400");
+	assertTrue (d == 0 && !std::signbit(d));
+	d = NumberParser::parseFloat("-1.5e-400");
+	assertTrue (d == 0 && std::signbit(d));
+	assertFalse (NumberParser::tryParseFloat("1.5e400", d));
+	assertFalse (NumberParser::tryParseFloat("-1.5e400", d));
+
+	float f = 1;
+	assertTrue (Poco::strToFloat("1e-50", f));
+	assertTrue (f == 0 && !std::signbit(f));
+	assertFalse (Poco::strToFloat("1e40", f));
+	assertTrue (std::isinf(Poco::strToFloat("-1e40")));
+#endif
+}
+
+
+void NumberParserTest::testFloatRangeIgnoresLocale()
+{
+#ifndef POCO_NO_FPENVIRONMENT
+	const NumericLocale locale({"de_DE.UTF-8", "en_DK.UTF-8", "fr_FR.UTF-8", "de_DE.utf8", "en_DK.utf8"});
+	if (!locale.isSet() || std::string(std::localeconv()->decimal_point) != ",")
+	{
+		warnmsg("no locale with a decimal comma is available, skipping test");
+		return;
+	}
+	double d = 1;
+	assertFalse (NumberParser::tryParseFloat("1.5e400", d));
+	assertFalse (NumberParser::tryParseFloat("-1.5e400", d));
+	assertTrue (NumberParser::tryParseFloat("1.5e-400", d));
+	assertTrue (d == 0);
+	assertEqual (1.5, NumberParser::parseFloat("1.5"));
+#endif
+}
+
+
 void NumberParserTest::setUp()
 {
 }
@@ -471,6 +640,10 @@ CppUnit::Test* NumberParserTest::suite()
 	CppUnit_addTest(pSuite, NumberParserTest, testLimits);
 	CppUnit_addTest(pSuite, NumberParserTest, testParseError);
 	CppUnit_addTest(pSuite, NumberParserTest, testParseErrorMessages);
+	CppUnit_addTest(pSuite, NumberParserTest, testWhiteSpaceAroundNumbers);
+	CppUnit_addTest(pSuite, NumberParserTest, testFloatSuffix);
+	CppUnit_addTest(pSuite, NumberParserTest, testFloatSignAndRange);
+	CppUnit_addTest(pSuite, NumberParserTest, testFloatRangeIgnoresLocale);
 
 	return pSuite;
 }

@@ -712,10 +712,10 @@ public:
 		/// 128 levels or if a number is outside the range of double.
 
 	[[nodiscard]] static std::string toString(const Var& var);
-		/// Converts the Var to a string in JSON format. Note that toString(const Var&) will return
-		/// a different result than Var::convert<std::string>() and Var::toString()!
-		/// NaN and infinity are written as null, a negative zero as 0. A finite long double
-		/// outside the range of double throws a RangeException.
+		/// Converts the Var to a string in JSON format, which differs from convert<std::string>()
+		/// and toString(). NaN and infinity are written as null, a negative zero as 0. A long double
+		/// wider than double keeps its digits where the standard library formats it; elsewhere it is
+		/// converted through double and throws a RangeException outside its range.
 
 private:
 	[[nodiscard]] Var& getAt(std::size_t n);

@@ -100,7 +100,7 @@ bool NumberParser::tryParseHex(const std::string& s, unsigned& value)
 	const char* end = s.data() + s.size();
 	while (begin < end && std::isspace(static_cast<unsigned char>(*begin))) ++begin;
 	if (end - begin > 2 && begin[0] == '0' && (begin[1] == 'x' || begin[1] == 'X')) begin += 2;
-	return strToInt(begin, end, value, NUM_BASE_HEX);
+	return Impl::parseInt(begin, end, value, NUM_BASE_HEX, 0, true);
 }
 
 
@@ -171,7 +171,7 @@ bool NumberParser::tryParseHex64(const std::string& s, UInt64& value)
 	const char* end = s.data() + s.size();
 	while (begin < end && std::isspace(static_cast<unsigned char>(*begin))) ++begin;
 	if (end - begin > 2 && begin[0] == '0' && (begin[1] == 'x' || begin[1] == 'X')) begin += 2;
-	return strToInt(begin, end, value, NUM_BASE_HEX);
+	return Impl::parseInt(begin, end, value, NUM_BASE_HEX, 0, true);
 }
 
 

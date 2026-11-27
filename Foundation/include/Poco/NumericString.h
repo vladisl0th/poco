@@ -184,18 +184,12 @@ template <typename To, typename From>
 // String to Number Conversions
 //
 
+namespace Impl {
+
+
 template <typename I>
-[[nodiscard]] bool strToInt(const char* begin, const char* end, I& outResult, short base, char thSep = ',')
-	/// Converts character range [begin, end) to integer number;
-	/// begin must point past any leading whitespace.
-	/// Thousand separators are recognized for base10 and current locale;
-	/// they are silently skipped and not verified for correct positioning.
-	/// It is not allowed to convert a negative number to anything except
-	/// 10-base signed integer.
-	/// For hexadecimal numbers, the case of the digits is not relevant.
-	///
-	/// Function returns true if successful. If parsing was unsuccessful,
-	/// the return value is false with the result value undetermined.
+[[nodiscard]] bool parseInt(const char* begin, const char* end, I& outResult, short base, char thSep, bool skipTrailingSpace)
+	/// Implements strToInt(); skipTrailingSpace accepts whitespace after the number.
 {
 	poco_assert_dbg (base == 2 || base == 8 || base == 10 || base == 16);
 
@@ -214,9 +208,20 @@ template <typename I>
 	if (ec == std::errc() && ptr == end)
 		return true;
 
-	// If from_chars reported overflow, invalid input, or no thSep is configured,
+	// If from_chars reported overflow or invalid input,
 	// there's nothing the slow path can do differently.
-	if (ec != std::errc() || !thSep || base != 10)
+	if (ec != std::errc())
+		return false;
+
+	// Whitespace after the number is removed only where from_chars stopped early,
+	// so that it costs nothing for a number without it.
+	if (skipTrailingSpace)
+	{
+		while (end > ptr && std::isspace(static_cast<unsigned char>(*(end - 1)))) --end;
+		if (ptr == end) return true;
+	}
+
+	if (!thSep || base != 10)
 		return false;
 
 	// from_chars consumed some digits then stopped at a non-digit character.
@@ -240,26 +245,46 @@ template <typename I>
 }
 
 
+} // namespace Impl
+
+
+template <typename I>
+[[nodiscard]] bool strToInt(const char* begin, const char* end, I& outResult, short base, char thSep = ',')
+	/// Converts character range [begin, end) to integer number;
+	/// the range must not contain leading or trailing whitespace.
+	/// Thousand separators (thSep) are recognized for base 10;
+	/// they are silently skipped and not verified for correct positioning.
+	/// It is not allowed to convert a negative number to anything except
+	/// 10-base signed integer.
+	/// For hexadecimal numbers, the case of the digits is not relevant.
+	///
+	/// Function returns true if successful. If parsing was unsuccessful,
+	/// the return value is false with the result value undetermined.
+{
+	return Impl::parseInt(begin, end, outResult, base, thSep, false);
+}
+
+
 template <typename I>
 [[nodiscard]] bool strToInt(const char* pStr, I& outResult, short base, char thSep = ',')
-	/// Converts zero-terminated character array to integer number.
-	/// Skips leading whitespace, then delegates to the range-based overload.
+	/// Converts zero-terminated character array to integer number as the
+	/// range-based overload does, skipping leading and trailing whitespace.
 {
 	if (!pStr) return false;
 	while (std::isspace(static_cast<unsigned char>(*pStr))) ++pStr;
-	return strToInt(pStr, pStr + std::strlen(pStr), outResult, base, thSep);
+	return Impl::parseInt(pStr, pStr + std::strlen(pStr), outResult, base, thSep, true);
 }
 
 
 template <typename I>
 [[nodiscard]] bool strToInt(const std::string& str, I& result, short base, char thSep = ',')
-	/// Converts string to integer number.
-	/// Avoids strlen by using the known string length directly.
+	/// Converts string to integer number as the range-based overload does,
+	/// skipping leading and trailing whitespace.
 {
 	const char* const end = str.data() + str.size();
 	const char* begin = str.data();
 	while (begin < end && std::isspace(static_cast<unsigned char>(*begin))) ++begin;
-	return strToInt(begin, end, result, base, thSep);
+	return Impl::parseInt(begin, end, result, base, thSep, true);
 }
 
 
@@ -741,10 +766,31 @@ Foundation_API std::string& doubleToFixedStr(std::string& str,
 	/// precision (total number of digits after the decimal point) and width (total length of formatted string).
 
 
+#ifdef POCO_HAS_LONG_DOUBLE_CHARCONV
+
+Foundation_API void longDoubleToStr(char* buffer,
+	int bufferSize,
+	long double value,
+	int lowDec = -std::numeric_limits<double>::digits10,
+	int highDec = std::numeric_limits<double>::digits10);
+	/// Converts a long double value to string. Converted string must be shorter than bufferSize.
+	/// Conversion is done by computing the shortest string of digits that converts back to the
+	/// same long double. Depending on lowDec and highDec values, the function returns decimal or
+	/// exponential representation; the defaults are those of doubleToStr(), so that a long double
+	/// is written in the notation of a double of the same magnitude.
+	/// Available where std::to_chars supports long double at its own precision
+	/// (POCO_HAS_LONG_DOUBLE_CHARCONV).
+
+#endif // POCO_HAS_LONG_DOUBLE_CHARCONV
+
+
 Foundation_API float strToFloat(const char* str,
 	const char* inf = POCO_FLT_INF, const char* nan = POCO_FLT_NAN);
 	/// Converts the string of characters into single-precision floating point number.
-	/// Function uses double_conversion::DoubleToStringConverter to do the conversion.
+	/// Leading and trailing whitespace is skipped; the decimal separator is '.', and
+	/// thousand separators and an 'f' suffix are not accepted. The conversion does not
+	/// depend on the locale. Returns NaN if the string is not a number, zero (with the
+	/// sign) if the number is too small, and infinity (with the sign) if it is too large.
 
 
 Foundation_API bool strToFloat(const std::string&, float& result,
@@ -755,12 +801,17 @@ Foundation_API bool strToFloat(const std::string&, float& result,
 	/// If decimal separator and/or thousand separator are different from defaults, they should be
 	/// supplied to ensure proper conversion.
 	///
-	/// Returns true if successful, false otherwise.
+	/// Leading and trailing whitespace is skipped, and thousand separators are removed
+	/// without a check of their positions. One 'f' or 'F' suffix after the number, as in
+	/// the C literal 1.5f, is accepted; an 'f' anywhere else makes the string invalid.
+	///
+	/// Returns true if successful, false otherwise (also for NaN and infinity).
 
 
 Foundation_API double strToDouble(const char* str,
 	const char* inf = POCO_FLT_INF, const char* nan = POCO_FLT_NAN);
-	/// Converts the string of characters into double-precision floating point number.
+	/// Converts the string of characters into double-precision floating point number,
+	/// with the rules of strToFloat(const char*, const char*, const char*).
 
 
 Foundation_API bool strToDouble(const std::string& str, double& result,
@@ -771,7 +822,10 @@ Foundation_API bool strToDouble(const std::string& str, double& result,
 	/// If decimal separator and/or thousand separator are different from defaults, they should be
 	/// supplied to ensure proper conversion.
 	///
-	/// Returns true if successful, false otherwise.
+	/// Whitespace, thousand separators and the 'f' suffix are handled as in
+	/// strToFloat(const std::string&, float&, char, char, const char*, const char*).
+	///
+	/// Returns true if successful, false otherwise (also for NaN and infinity).
 
 
 } // namespace Poco
