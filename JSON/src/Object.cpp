@@ -13,7 +13,14 @@
 
 
 #include "Poco/JSON/Object.h"
+#include "Poco/DateTime.h"
+#include "Poco/Exception.h"
+#include "Poco/LocalDateTime.h"
+#include "Poco/Timestamp.h"
 #include <iostream>
+#include <sstream>
+#include <string>
+#include <typeinfo>
 
 
 using Poco::Dynamic::Var;
@@ -338,3 +345,95 @@ void Object::clear()
 
 
 } // namespace Poco::JSON
+
+
+namespace Poco::Dynamic {
+
+
+//
+// VarHolderImpl<JSON::Object::Ptr>
+//
+
+
+const std::type_info& VarHolderImpl<JSON::Object::Ptr>::type() const
+{
+	return typeid(JSON::Object::Ptr);
+}
+
+
+void VarHolderImpl<JSON::Object::Ptr>::convert(bool& value) const
+{
+	value = !_val.isNull() && _val->size() > 0;
+}
+
+
+void VarHolderImpl<JSON::Object::Ptr>::convert(std::string& s) const
+{
+	std::ostringstream oss;
+	_val->stringify(oss);
+	s = oss.str();
+}
+
+
+void VarHolderImpl<JSON::Object::Ptr>::convert(DateTime& /*val*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => DateTime");
+}
+
+
+void VarHolderImpl<JSON::Object::Ptr>::convert(LocalDateTime& /*ldt*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => LocalDateTime");
+}
+
+
+void VarHolderImpl<JSON::Object::Ptr>::convert(Timestamp& /*ts*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => Timestamp");
+}
+
+
+//
+// VarHolderImpl<JSON::Object>
+//
+
+
+const std::type_info& VarHolderImpl<JSON::Object>::type() const
+{
+	return typeid(JSON::Object);
+}
+
+
+void VarHolderImpl<JSON::Object>::convert(bool& value) const
+{
+	value = _val.size() > 0;
+}
+
+
+void VarHolderImpl<JSON::Object>::convert(std::string& s) const
+{
+	std::ostringstream oss;
+	_val.stringify(oss);
+	s = oss.str();
+}
+
+
+void VarHolderImpl<JSON::Object>::convert(DateTime& /*val*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => DateTime");
+}
+
+
+void VarHolderImpl<JSON::Object>::convert(LocalDateTime& /*ldt*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => LocalDateTime");
+}
+
+
+void VarHolderImpl<JSON::Object>::convert(Timestamp& /*ts*/) const
+{
+	throw NotImplementedException("Conversion not implemented: JSON:Object => Timestamp");
+}
+
+
+} // namespace Poco::Dynamic

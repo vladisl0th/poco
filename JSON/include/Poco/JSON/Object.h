@@ -564,7 +564,7 @@ namespace Poco::Dynamic {
 
 
 template <>
-class VarHolderImpl<JSON::Object::Ptr>: public VarHolder
+class JSON_API VarHolderImpl<JSON::Object::Ptr>: public VarHolder
 {
 public:
 	VarHolderImpl(const JSON::Object::Ptr& val): _val(val)
@@ -581,92 +581,17 @@ public:
 		/// Identifies the value type in the Placeholder.
 	using TypeIdHolder = VarHolderImpl; /// A derived holder does not use this class's TYPE_ID.
 
-	const std::type_info& type() const override
-	{
-		return typeid(JSON::Object::Ptr);
-	}
+	const std::type_info& type() const override;
 
-	void convert(Int8&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(bool& value) const override;
 
-	void convert(Int16&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(std::string& s) const override;
 
-	void convert(Int32&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(DateTime& val) const override;
 
-	void convert(Int64&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(LocalDateTime& ldt) const override;
 
-	void convert(UInt8&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt16&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt32&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt64&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(bool& value) const override
-	{
-		value = !_val.isNull() && _val->size() > 0;
-	}
-
-	void convert(float&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(double&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(char&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(std::string& s) const override
-	{
-		std::ostringstream oss;
-		_val->stringify(oss);
-		s = oss.str();
-	}
-
-	void convert(DateTime& /*val*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => DateTime");
-	}
-
-	void convert(LocalDateTime& /*ldt*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => LocalDateTime");
-	}
-
-	void convert(Timestamp& /*ts*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => Timestamp");
-	}
+	void convert(Timestamp& ts) const override;
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
@@ -681,31 +606,6 @@ public:
 	const JSON::Object::Ptr& value() const
 	{
 		return _val;
-	}
-
-	bool isArray() const override
-	{
-		return false;
-	}
-
-	bool isInteger() const override
-	{
-		return false;
-	}
-
-	bool isSigned() const override
-	{
-		return false;
-	}
-
-	bool isNumeric() const override
-	{
-		return false;
-	}
-
-	bool isString() const override
-	{
-		return false;
 	}
 
 	[[nodiscard]] std::size_t size() const override
@@ -764,7 +664,7 @@ private:
 
 
 template <>
-class VarHolderImpl<JSON::Object>: public VarHolder
+class JSON_API VarHolderImpl<JSON::Object>: public VarHolder
 {
 public:
 	VarHolderImpl(const JSON::Object& val): _val(val)
@@ -781,92 +681,17 @@ public:
 		/// Identifies the value type in the Placeholder.
 	using TypeIdHolder = VarHolderImpl; /// A derived holder does not use this class's TYPE_ID.
 
-	const std::type_info& type() const override
-	{
-		return typeid(JSON::Object);
-	}
+	const std::type_info& type() const override;
 
-	void convert(Int8&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(bool& value) const override;
 
-	void convert(Int16&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(std::string& s) const override;
 
-	void convert(Int32&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(DateTime& val) const override;
 
-	void convert(Int64&) const override
-	{
-		throw BadCastException();
-	}
+	void convert(LocalDateTime& ldt) const override;
 
-	void convert(UInt8&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt16&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt32&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(UInt64&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(bool& value) const override
-	{
-		value = _val.size() > 0;
-	}
-
-	void convert(float&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(double&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(char&) const override
-	{
-		throw BadCastException();
-	}
-
-	void convert(std::string& s) const override
-	{
-		std::ostringstream oss;
-		_val.stringify(oss);
-		s = oss.str();
-	}
-
-	void convert(DateTime& /*val*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => DateTime");
-	}
-
-	void convert(LocalDateTime& /*ldt*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => LocalDateTime");
-	}
-
-	void convert(Timestamp& /*ts*/) const override
-	{
-		throw NotImplementedException("Conversion not implemented: JSON:Object => Timestamp");
-	}
+	void convert(Timestamp& ts) const override;
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{
@@ -881,31 +706,6 @@ public:
 	const JSON::Object& value() const
 	{
 		return _val;
-	}
-
-	bool isArray() const override
-	{
-		return false;
-	}
-
-	bool isInteger() const override
-	{
-		return false;
-	}
-
-	bool isSigned() const override
-	{
-		return false;
-	}
-
-	bool isNumeric() const override
-	{
-		return false;
-	}
-
-	bool isString() const override
-	{
-		return false;
 	}
 
 	[[nodiscard]] std::size_t size() const override

@@ -24,6 +24,7 @@
 #include "Poco/Exception.h"
 #include "Poco/DateTime.h"
 #include "Poco/Exception.h"
+#include "Poco/Types.h"
 #include <set>
 #include <iostream>
 #include <exception>
@@ -3279,6 +3280,58 @@ void JSONTest::testArrayRemoveUpdatesConversion()
 }
 
 
+void JSONTest::testVarConversionMessages()
+{
+	// The message without the stack trace that a build with ENABLE_TRACE appends.
+	const auto messageOf = [](const Poco::Exception& exc)
+	{
+		return exc.message().substr(0, exc.message().find('\n'));
+	};
+	const Var arrayVar = Poco::JSON::Array::Ptr(new Poco::JSON::Array);
+	const Var objectVar = Object::Ptr(new Object);
+
+	try
+	{
+		(void) arrayVar.convert<Poco::Int8>();
+		fail ("conversion of an Array::Ptr to Int8 must throw");
+	}
+	catch (Poco::BadCastException& exc)
+	{
+		assertEqual ("Can not convert " + Poco::demangle<Poco::JSON::Array::Ptr>() + " to Int8", messageOf(exc));
+	}
+
+	try
+	{
+		(void) arrayVar.convert<DateTime>();
+		fail ("conversion of an Array::Ptr to DateTime must throw");
+	}
+	catch (Poco::BadCastException& exc)
+	{
+		assertEqual ("Can not convert " + Poco::demangle<Poco::JSON::Array::Ptr>() + " to DateTime", messageOf(exc));
+	}
+
+	try
+	{
+		(void) objectVar.convert<Poco::Int8>();
+		fail ("conversion of an Object::Ptr to Int8 must throw");
+	}
+	catch (Poco::BadCastException& exc)
+	{
+		assertEqual ("Can not convert " + Poco::demangle<Object::Ptr>() + " to Int8", messageOf(exc));
+	}
+
+	try
+	{
+		(void) objectVar.convert<DateTime>();
+		fail ("conversion of an Object::Ptr to DateTime must throw");
+	}
+	catch (Poco::NotImplementedException& exc)
+	{
+		assertEqual ("Conversion not implemented: JSON:Object => DateTime", messageOf(exc));
+	}
+}
+
+
 CppUnit::Test* JSONTest::suite()
 {
 	CppUnit::TestSuite* pSuite = new CppUnit::TestSuite("JSONTest");
@@ -3352,6 +3405,7 @@ CppUnit::Test* JSONTest::suite()
 	CppUnit_addTest(pSuite, JSONTest, testArrayCopiesDoNotShareConversion);
 	CppUnit_addTest(pSuite, JSONTest, testObjectCopiesDoNotShareConversion);
 	CppUnit_addTest(pSuite, JSONTest, testArrayRemoveUpdatesConversion);
+	CppUnit_addTest(pSuite, JSONTest, testVarConversionMessages);
 
 	return pSuite;
 }

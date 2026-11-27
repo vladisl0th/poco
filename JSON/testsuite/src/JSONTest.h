@@ -106,6 +106,7 @@ public:
 	void testArrayCopiesDoNotShareConversion();
 	void testObjectCopiesDoNotShareConversion();
 	void testArrayRemoveUpdatesConversion();
+	void testVarConversionMessages();
 
 	void setUp();
 	void tearDown();

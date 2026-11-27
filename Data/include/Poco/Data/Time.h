@@ -168,7 +168,7 @@ namespace Dynamic {
 
 
 template <>
-class VarHolderImpl<Poco::Data::Time>: public VarHolder
+class Data_API VarHolderImpl<Poco::Data::Time>: public VarHolder
 {
 public:
 	VarHolderImpl(const Poco::Data::Time& val): _val(val)
@@ -185,37 +185,15 @@ public:
 		/// Identifies the value type in the Placeholder.
 	using TypeIdHolder = VarHolderImpl; /// A derived holder does not use this class's TYPE_ID.
 
-	const std::type_info& type() const override
-	{
-		return typeid(Poco::Data::Time);
-	}
+	const std::type_info& type() const override;
 
-	void convert(Poco::Timestamp& val) const override
-	{
-		Poco::DateTime dt;
-		dt.assign(dt.year(), dt.month(), dt.day(), _val.hour(), _val.minute(), _val.second());
-		val = dt.timestamp();
-	}
+	void convert(Poco::Timestamp& val) const override;
 
-	void convert(Poco::DateTime& val) const override
-	{
-		Poco::DateTime dt;
-		dt.assign(dt.year(), dt.month(), dt.day(), _val.hour(), _val.minute(), _val.second());
-		val = dt;
-	}
+	void convert(Poco::DateTime& val) const override;
 
-	void convert(Poco::LocalDateTime& val) const override
-	{
-		Poco::LocalDateTime ldt;
-		ldt.assign(ldt.year(), ldt.month(), ldt.day(), _val.hour(), _val.minute(), _val.second());
-		val = ldt;
-	}
+	void convert(Poco::LocalDateTime& val) const override;
 
-	void convert(std::string& val) const override
-	{
-		const DateTime dt(0, 1, 1, _val.hour(), _val.minute(), _val.second());
-		val = DateTimeFormatter::format(dt, "%H:%M:%S");
-	}
+	void convert(std::string& val) const override;
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
 	{

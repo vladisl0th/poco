@@ -16,6 +16,9 @@
 #include "Poco/JSON/Object.h"
 #include "Poco/JSON/Stringifier.h"
 #include "Poco/JSONString.h"
+#include <sstream>
+#include <string>
+#include <typeinfo>
 #include <utility>
 
 
@@ -285,3 +288,59 @@ void Array::clear()
 
 
 } // namespace Poco::JSON
+
+
+namespace Poco::Dynamic {
+
+
+//
+// VarHolderImpl<JSON::Array::Ptr>
+//
+
+
+const std::type_info& VarHolderImpl<JSON::Array::Ptr>::type() const
+{
+	return typeid(JSON::Array::Ptr);
+}
+
+
+void VarHolderImpl<JSON::Array::Ptr>::convert(bool& value) const
+{
+	value = !_val.isNull() && _val->size() > 0;
+}
+
+
+void VarHolderImpl<JSON::Array::Ptr>::convert(std::string& s) const
+{
+	std::ostringstream oss;
+	_val->stringify(oss);
+	s = oss.str();
+}
+
+
+//
+// VarHolderImpl<JSON::Array>
+//
+
+
+const std::type_info& VarHolderImpl<JSON::Array>::type() const
+{
+	return typeid(JSON::Array);
+}
+
+
+void VarHolderImpl<JSON::Array>::convert(bool& value) const
+{
+	value = _val.size() > 0;
+}
+
+
+void VarHolderImpl<JSON::Array>::convert(std::string& s) const
+{
+	std::ostringstream oss;
+	_val.stringify(oss);
+	s = oss.str();
+}
+
+
+} // namespace Poco::Dynamic
