@@ -17,6 +17,7 @@
 #include "Poco/FileStream.h"
 #include "Poco/Glob.h"
 #include "Poco/UTF8Encoding.h"
+#include "Poco/UTF8String.h"
 #include "Poco/Latin1Encoding.h"
 #include "Poco/TextConverter.h"
 #include "Poco/Nullable.h"

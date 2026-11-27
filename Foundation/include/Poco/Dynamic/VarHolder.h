@@ -20,23 +20,14 @@
 
 #include "Poco/Foundation.h"
 #include "Poco/Types.h"
-#include "Poco/NumberFormatter.h"
 #include "Poco/NumberParser.h"
-#include "Poco/NumericString.h"
 #include "Poco/DateTime.h"
 #include "Poco/Timestamp.h"
 #include "Poco/LocalDateTime.h"
-#include "Poco/DateTimeFormat.h"
-#include "Poco/DateTimeFormatter.h"
-#include "Poco/DateTimeParser.h"
-#include "Poco/String.h"
 #include "Poco/JSONString.h"
-#include "Poco/UnicodeConverter.h"
 #include "Poco/UTFString.h"
-#include "Poco/UTF8String.h"
 #include "Poco/UUID.h"
 #include "Poco/Placeholder.h"
-#include "Poco/Debugger.h"
 #include "Poco/Exception.h"
 #include <vector>
 #include <list>
@@ -50,8 +41,6 @@
 #include <cmath>
 #include <cstdint>
 #include <array>
-#include <cctype>
-#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <iterator>

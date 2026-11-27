@@ -23,7 +23,7 @@
 #include "Poco/Dynamic/Var.h"
 #include "Poco/ValueTypeId.h"
 #include <vector>
-#include <sstream>
+#include <iosfwd>
 #include <cstddef>
 #include <utility>
 

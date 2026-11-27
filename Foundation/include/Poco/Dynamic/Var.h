@@ -19,7 +19,6 @@
 
 
 #include "Poco/Foundation.h"
-#include "Poco/Format.h"
 #include "Poco/SharedPtr.h"
 #include "Poco/Types.h"
 #include "Poco/OrderedMap.h"

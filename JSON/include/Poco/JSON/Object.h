@@ -30,7 +30,6 @@
 #include <vector>
 #include <deque>
 #include <iostream>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -99,9 +98,6 @@ public:
 
 	Object(const Object& copy);
 		/// Creates an Object by copying another one.
-		///
-		/// Struct is not copied to keep the operation as
-		/// efficient as possible (when needed, it will be generated upon request).
 
 	Object(Object&& other) noexcept;
 		/// Move constructor

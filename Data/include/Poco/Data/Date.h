@@ -21,7 +21,6 @@
 #include "Poco/Data/Data.h"
 #include "Poco/Data/VarTypeIds.h"
 #include "Poco/Dynamic/VarHolder.h"
-#include "Poco/Exception.h"
 
 
 namespace Poco {

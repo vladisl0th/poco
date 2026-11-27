@@ -22,7 +22,6 @@
 #include "Poco/Data/VarTypeIds.h"
 #include "Poco/SharedPtr.h"
 #include "Poco/Dynamic/VarHolder.h"
-#include "Poco/Exception.h"
 #include <vector>
 #include <algorithm>
 #include <utility>

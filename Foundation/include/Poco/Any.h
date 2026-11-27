@@ -16,7 +16,7 @@
 #define Foundation_Any_INCLUDED
 
 
-#include "Poco/Exception.h"
+#include "Poco/Foundation.h"
 #include "Poco/MetaProgramming.h"
 #include "Poco/Bugcheck.h"
 #include "Poco/Placeholder.h"
@@ -36,8 +36,6 @@ class DateTime;
 class LocalDateTime;
 class Timestamp;
 class UUID;
-
-using namespace std::string_literals;
 
 namespace Dynamic {
 

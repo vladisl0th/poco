@@ -27,6 +27,7 @@
 #include "Poco/Timestamp.h"
 #include "Poco/Types.h"
 #include "Poco/NumberFormatter.h"
+#include "Poco/Format.h"
 #include "Poco/UTFString.h"
 #include "Poco/UnicodeConverter.h"
 #include "Poco/ValueTypeId.h"
