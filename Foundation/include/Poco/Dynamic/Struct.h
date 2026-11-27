@@ -60,6 +60,11 @@ void structToJSON(const S& data, std::string& val, bool wrap = true)
 
 
 template <typename M>
+concept FindsByStringView = requires (const M& data, std::string_view name) { data.find(name); };
+	/// True if the container M finds a key by std::string_view without creating a std::string.
+
+
+template <typename M>
 inline constexpr bool FIND_BEFORE_TRY_EMPLACE = false;
 	/// True for the containers for which tryEmplace() calls find() before try_emplace().
 
@@ -105,8 +110,8 @@ public:
 	using SizeType = typename Data::size_type;
 	using InsRetVal = typename std::pair<typename Struct<K, M, S>::Iterator, bool>;
 	using Ptr = typename Poco::SharedPtr<Struct<K, M, S>>;
-	using LookupKey = std::conditional_t<std::is_same_v<K, std::string> &&
-		requires (const Data& data, std::string_view name) { data.find(name); }, std::string_view, const K&>;
+	using LookupKey = std::conditional_t<std::is_same_v<K, std::string> && Impl::FindsByStringView<Data>,
+		std::string_view, const K&>;
 		/// The key parameter of the lookup functions: std::string_view if the
 		/// container compares string keys with it, so that a lookup by
 		/// std::string_view or const char* creates no std::string.
