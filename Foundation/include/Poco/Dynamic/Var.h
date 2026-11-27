@@ -369,7 +369,7 @@ public:
 	}
 
 	template <typename T, typename... Args>
-	T& emplace(Args&&... args)
+	POCO_ALWAYS_INLINE T& emplace(Args&&... args)
 		/// Replaces the content with a T constructed from args and
 		/// returns a reference to it. The arguments may refer to the
 		/// current content. If the construction throws, the Var is unchanged.
@@ -380,9 +380,19 @@ public:
 		static_assert(!std::is_same_v<T, Var>, "a Var cannot hold a Var");
 		static_assert(!Impl::StoredAsString<T>, "emplace() of a string view can dangle; use emplace<std::string>()");
 		T value(std::forward<Args>(args)...);
-		Var tmp;
-		tmp.moveIn(std::move(value));
-		_placeholder.moveFrom(tmp._placeholder);
+		// Nothing can throw after the old content is destroyed: the value is already taken out,
+		// and a locally stored holder is built from it without an exception.
+		if constexpr (std::is_nothrow_move_constructible_v<T> && Placeholder<VarHolder>::storesLocally<VarHolderImpl<T>, T>())
+		{
+			clear();
+			moveIn(std::move(value));
+		}
+		else
+		{
+			Var tmp;
+			tmp.moveIn(std::move(value));
+			_placeholder.moveFrom(tmp._placeholder);
+		}
 		return extract<T>();
 	}
 
@@ -399,6 +409,21 @@ public:
 		/// Assignment operator that moves the given rvalue into the Var.
 	{
 		replace(std::forward<T>(other));
+		return *this;
+	}
+
+	template <Impl::StoredAsString T>
+	POCO_ALWAYS_INLINE Var& operator = (const T& other)
+		/// Assigns a std::string copy of the characters of a C string,
+		/// a character array or a std::string_view, as Var(const char*)
+		/// and Var(std::string_view) store them.
+		///
+		/// Throws an InvalidArgumentException if other is a null pointer.
+	{
+		if constexpr (std::is_pointer_v<T>)
+			replace(copyOf(other));
+		else
+			replace(std::string(other));
 		return *this;
 	}
 
@@ -750,6 +775,13 @@ private:
 	[[noreturn]] static void throwEmptyAccess();
 		/// Throws the InvalidAccessException of an access to the elements of an empty Var.
 
+	[[nodiscard]] static std::string copyOf(const char* pVal);
+		/// Returns a std::string copy of the null-terminated string pVal.
+		/// Throws an InvalidArgumentException if pVal is null.
+
+	[[noreturn]] static void throwNullPointer();
+		/// Throws the InvalidArgumentException for a null character pointer.
+
 	[[noreturn]] static void throwExtractError(const VarHolder* pHolder, const std::type_info& to);
 		/// Throws the exception of extract() for a Var whose holder pHolder does not hold a value
 		/// of type to: an InvalidAccessException if pHolder is null, otherwise a BadCastException.
@@ -842,6 +874,27 @@ static_assert(std::is_nothrow_move_assignable_v<Var>, "the move assignment of Va
 
 // Defaulted outside the class, so that value-initialization does not zero the storage first.
 inline Var::Var() = default;
+
+
+// Inlined also where the compiler would keep them out of line: the call costs more than the copy of a short string.
+// They delegate to Var(T&&), so that the string is built before the placeholder, which then needs no cleanup.
+POCO_ALWAYS_INLINE Var::Var(const char* pVal):
+	Var(copyOf(pVal))
+{
+}
+
+
+POCO_ALWAYS_INLINE Var::Var(std::string_view val):
+	Var(std::string(val))
+{
+}
+
+
+inline std::string Var::copyOf(const char* pVal)
+{
+	if (pVal == nullptr) throwNullPointer();
+	return std::string(pVal);
+}
 
 
 inline void Var::construct(const Var& other)

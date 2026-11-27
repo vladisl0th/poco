@@ -4264,6 +4264,10 @@ void VarTest::testEmplace()
 	var.emplace<std::string>(var.extract<std::string>(), 0, 50);
 	assertTrue (var.extract<std::string>() == std::string(50, 'x'));
 
+	var = std::vector<Var>{Var(std::string(40, 'v'))};
+	var.emplace<std::string>(var[0].extract<std::string>(), 0, 20);
+	assertTrue (var.extract<std::string>() == std::string(20, 'v'));
+
 	var = 42;
 	const ThrowOnCopy throwing(true);
 	try
@@ -6499,6 +6503,14 @@ void VarTest::testCharPointerIsStoredAsString()
 	assigned = text;
 	assertTrue (assigned.type() == typeid(std::string));
 	assertTrue (assigned == "xbc");
+
+	assigned = std::string(40, 'z') + "end";
+	assigned = assigned.extract<std::string>().c_str() + 40;
+	assertTrue (assigned == "end");
+
+	const Var fromEmpty("");
+	assertTrue (fromEmpty.type() == typeid(std::string));
+	assertTrue (fromEmpty.extract<std::string>().empty());
 }
 
 
@@ -6518,6 +6530,20 @@ void VarTest::testStringViewIsStoredAsString()
 	assertTrue (assigned.type() == typeid(std::string));
 	assertTrue (assigned == "abc");
 	assertEqual ("\"abc\"", Var::toString(fromView));
+
+	const Var fromTemporary(std::string_view(std::string(40, 'y')));
+	assertTrue (fromTemporary == std::string(40, 'y'));
+
+	assigned = std::string(40, 'z') + "end";
+	assigned = std::string_view(assigned.extract<std::string>()).substr(40);
+	assertTrue (assigned == "end");
+
+	const Var fromEmpty(std::string_view{});
+	assertTrue (fromEmpty.type() == typeid(std::string));
+	assertTrue (fromEmpty.extract<std::string>().empty());
+	assigned = std::string_view{};
+	assertTrue (assigned.type() == typeid(std::string));
+	assertTrue (assigned.extract<std::string>().empty());
 }
 
 

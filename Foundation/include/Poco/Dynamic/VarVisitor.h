@@ -36,6 +36,16 @@ namespace Poco::Details {
 using HandlerCaller = std::function<void(const Poco::Dynamic::Var&)>;
 
 
+struct TypeIndexHash
+	/// Not noexcept, so that libstdc++ caches the hash in the node.
+{
+	[[nodiscard]] std::size_t operator()(std::type_index index) const
+	{
+		return index.hash_code();
+	}
+};
+
+
 template <typename F>
 inline constexpr bool IS_STD_FUNCTION = false;
 
@@ -86,7 +96,7 @@ public:
 		/// Returns true if handler was found othrewise returns false.
 
 private:
-	std::unordered_map<std::type_index, Details::HandlerCaller> _handlers;
+	std::unordered_map<std::type_index, Details::HandlerCaller, Details::TypeIndexHash> _handlers;
 };
 
 

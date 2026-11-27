@@ -775,19 +775,6 @@ void JSONParser::failOutOfRange(std::size_t start, const char* range) const
 } // namespace
 
 
-Var::Var(const char* pVal)
-{
-	if (pVal == nullptr) throw InvalidArgumentException("Can not create a Var from a null pointer.");
-	moveIn(std::string(pVal));
-}
-
-
-Var::Var(std::string_view val)
-{
-	moveIn(std::string(val));
-}
-
-
 Var::Var(const Var& other)
 {
 	if ((this != &other) && !other.isEmpty())
@@ -989,6 +976,12 @@ void Var::throwEmptyConversion()
 void Var::throwEmptyAccess()
 {
 	throw InvalidAccessException("Can not access empty value.");
+}
+
+
+void Var::throwNullPointer()
+{
+	throw InvalidArgumentException("Can not create a Var from a null pointer.");
 }
 
 
