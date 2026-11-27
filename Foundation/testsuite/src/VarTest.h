@@ -196,6 +196,8 @@ public:
 	void testCharIsACharacterInOperators();
 	void testCompoundAssignmentKeepsType();
 	void testStructKeyAndValueViews();
+	void testSequenceIteratorAccessesElementsInPlace();
+	void testIteratorWithoutElementsOfVarThrows();
 
 	void setUp();
 	void tearDown();
@@ -214,6 +216,8 @@ private:
 	void checkTryEmplaceAndInsertOrAssign();
 	template <typename S>
 	void checkEraseIf();
+	template <typename C>
+	void checkSequenceIterator();
 	void testGetIdxMustThrow(Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n);
 	template<typename T>
 	void testGetIdx(const Poco::Dynamic::Var& a1, std::vector<Poco::Dynamic::Var>::size_type n, const T& expectedResult)

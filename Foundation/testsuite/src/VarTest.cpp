@@ -5947,10 +5947,25 @@ void VarTest::checkTryEmplaceAndInsertOrAssign()
 	assertEqual (8, s["e"].template extract<CopyCounter>().value());
 	assertEqual (0, CopyCounter::copies());
 
+	const CopyCounter unused(9);
+	result = s.tryEmplace(existing, unused);
+	assertFalse (result.second);
+	std::string existingName("a");
+	result = s.tryEmplace(std::move(existingName), unused);
+	assertFalse (result.second);
+	assertTrue (result.first->first == "a");
+	assertEqual (6, s["a"].template extract<CopyCounter>().value());
+	assertEqual (0, CopyCounter::copies());
+	std::string newName("f");
+	result = s.tryEmplace(std::move(newName), CopyCounter(10));
+	assertTrue (result.second);
+	assertTrue (result.first->first == "f");
+	assertEqual (10, s["f"].template extract<CopyCounter>().value());
+
 	std::string name("c");
 	s[std::move(name)] = 5;
 	assertTrue (s["c"] == 5);
-	assertEqual (5, s.size());
+	assertEqual (6, s.size());
 }
 
 
@@ -6982,6 +6997,77 @@ void VarTest::testStructKeyAndValueViews()
 }
 
 
+template <typename C>
+void VarTest::checkSequenceIterator()
+{
+	Var sequence = C{1, 2, 3};
+	VarIterator it = sequence.begin();
+	assertTrue (*it == 1);
+	assertTrue (it[2] == 3);
+	*it = 10;
+	assertTrue (sequence[0] == 10);
+	sequence[1] = "text";
+	++it;
+	assertTrue (*it == "text");
+	it += 2;
+	assertTrue (it == sequence.end());
+	assertTrue (throws<InvalidAccessException>([&it] { return *it; }));
+	try
+	{
+		++it;
+		fail("must throw");
+	}
+	catch (RangeException& exc)
+	{
+		assertEqual ("End of iterator reached.", messageOf(exc));
+	}
+	assertTrue (it == sequence.end());
+	--it;
+	assertTrue (*it == 3);
+
+	const Var& constSequence = sequence;
+	ConstVarIterator constIt = constSequence.begin();
+	try
+	{
+		--constIt;
+		fail("must throw");
+	}
+	catch (RangeException& exc)
+	{
+		assertEqual ("Beginning of iterator reached.", messageOf(exc));
+	}
+	assertTrue (constIt == constSequence.begin());
+	assertEqual (10, constIt->convert<int>());
+	assertTrue (std::ranges::find(constSequence, Var(3)) == constSequence.end() - 1);
+	assertEqual (3, constSequence.end() - constSequence.begin());
+	std::string joined;
+	for (const Var& element: constSequence) joined += element.convert<std::string>();
+	assertEqual ("10text3", joined);
+}
+
+
+void VarTest::testSequenceIteratorAccessesElementsInPlace()
+{
+	checkSequenceIterator<std::vector<Var>>();
+	checkSequenceIterator<std::deque<Var>>();
+	checkSequenceIterator<std::list<Var>>();
+}
+
+
+void VarTest::testIteratorWithoutElementsOfVarThrows()
+{
+	VarIterator unset;
+	assertTrue (throws<InvalidAccessException>([&unset] { return *unset; }));
+	assertTrue (throws<InvalidAccessException>([&unset] { return ++unset; }));
+
+	Var numbers = std::vector<int>{1, 2};
+	VarIterator it = numbers.begin();
+	assertTrue (throws<InvalidAccessException>([&it] { return *it; }));
+	++it;
+	assertTrue (++it == numbers.end());
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -7157,6 +7243,8 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testCharIsACharacterInOperators);
 	CppUnit_addTest(pSuite, VarTest, testCompoundAssignmentKeepsType);
 	CppUnit_addTest(pSuite, VarTest, testStructKeyAndValueViews);
+	CppUnit_addTest(pSuite, VarTest, testSequenceIteratorAccessesElementsInPlace);
+	CppUnit_addTest(pSuite, VarTest, testIteratorWithoutElementsOfVarThrows);
 
 	return pSuite;
 }

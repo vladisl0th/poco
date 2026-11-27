@@ -48,7 +48,7 @@ VarPosition::VarPosition(const Var* pVar, bool positionEnd):
 }
 
 
-const Var& VarPosition::element() const
+const Var& VarPosition::holderElement() const
 {
 	if (_position == POSITION_END) throw InvalidAccessException("End of iterator reached.");
 
@@ -57,7 +57,7 @@ const Var& VarPosition::element() const
 }
 
 
-Var& VarPosition::mutableElement() const
+Var& VarPosition::mutableHolderElement() const
 {
 	if (_position == POSITION_END) throw InvalidAccessException("End of iterator reached.");
 
@@ -67,17 +67,20 @@ Var& VarPosition::mutableElement() const
 }
 
 
-void VarPosition::advance(std::ptrdiff_t n)
+void VarPosition::advanceInHolder(std::ptrdiff_t n)
 {
 	const VarHolder& varHolder = holder();
-	const auto size = static_cast<std::ptrdiff_t>(varHolder.size());
-	const std::ptrdiff_t current = (_position == POSITION_END) ? size : static_cast<std::ptrdiff_t>(_position);
-	if (n > size - current) throw RangeException("End of iterator reached.");
-	if (n < -current) throw RangeException("Beginning of iterator reached.");
+	const std::size_t size = varHolder.size();
+	const std::size_t position = target(n, size);
+	if (_cursor.state != ElementCursor::State::POSITION) varHolder.moveCursor(_cursor, (position == POSITION_END) ? size : position);
+	_position = position;
+}
 
-	const std::ptrdiff_t target = current + n;
-	if (_cursor.state != ElementCursor::State::POSITION) varHolder.moveCursor(_cursor, static_cast<std::size_t>(target));
-	_position = (target == size) ? POSITION_END : static_cast<std::size_t>(target);
+
+void VarPosition::throwOutOfRange(std::ptrdiff_t n)
+{
+	if (n > 0) throw RangeException("End of iterator reached.");
+	throw RangeException("Beginning of iterator reached.");
 }
 
 

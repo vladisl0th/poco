@@ -59,6 +59,17 @@ void structToJSON(const S& data, std::string& val, bool wrap = true)
 }
 
 
+template <typename M>
+inline constexpr bool FIND_BEFORE_TRY_EMPLACE = false;
+	/// True for the containers for which tryEmplace() calls find() before try_emplace().
+
+
+#if defined(_LIBCPP_VERSION)
+template <typename... A>
+inline constexpr bool FIND_BEFORE_TRY_EMPLACE<std::map<A...>> = true;
+#endif
+
+
 } // namespace Impl
 
 
@@ -257,6 +268,10 @@ public:
 		/// Returns the iterator to the member with the name and true
 		/// if it was inserted; args are not used and the name is not copied if it was not.
 	{
+		if constexpr (Impl::FIND_BEFORE_TRY_EMPLACE<Data>)
+		{
+			if (const auto it = _data.find(key); it != _data.end()) return {it, false};
+		}
 		return _data.try_emplace(key, std::forward<Args>(args)...);
 	}
 
@@ -265,6 +280,10 @@ public:
 		/// Like tryEmplace(const K&, Args&&...), but moves the name
 		/// into the Struct if the member is inserted.
 	{
+		if constexpr (Impl::FIND_BEFORE_TRY_EMPLACE<Data>)
+		{
+			if (const auto it = _data.find(key); it != _data.end()) return {it, false};
+		}
 		return _data.try_emplace(std::move(key), std::forward<Args>(args)...);
 	}
 

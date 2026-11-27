@@ -26,6 +26,7 @@
 #include <limits>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 
 POCO_CHECK_MINMAX_MACROS
@@ -90,6 +91,28 @@ private:
 	static constexpr std::size_t POSITION_END = std::numeric_limits<std::size_t>::max();
 
 	[[nodiscard]] VarHolder& holder() const;
+
+	[[nodiscard]] const std::vector<Var>* vectorElements() const;
+		/// Returns the std::vector<Var> that the Var holds, or nullptr if it holds no such vector.
+
+	[[nodiscard]] const Var& holderElement() const;
+		/// Returns the element at the position like element(), through the VarHolder.
+
+	[[nodiscard]] Var& mutableHolderElement() const;
+		/// Returns the element at the position like mutableElement(), through the VarHolder.
+
+	void advanceInHolder(std::ptrdiff_t n);
+		/// Moves the position like advance(), through the VarHolder.
+
+	[[nodiscard]] std::size_t target(std::ptrdiff_t n, std::size_t size) const;
+		/// Returns the position n elements after this one among size elements,
+		/// POSITION_END at the end.
+		///
+		/// Throws RangeException if the position would be before the first
+		/// element or after the end.
+
+	[[noreturn]] static void throwOutOfRange(std::ptrdiff_t n);
+		/// Throws the RangeException of a move by n past the end (n > 0) or before the first element.
 
 	const Var* _pVar = nullptr;
 	std::size_t _position = 0;
@@ -215,6 +238,10 @@ using ConstVarIterator = BasicVarIterator<const Var>;
 //
 
 
+// VarPosition::element(), mutableElement(), advance() and vectorElements() are
+// defined in VarInstantiations.h, where Var is complete.
+
+
 inline bool Impl::VarPosition::operator == (const VarPosition& other) const
 {
 	return _pVar == other._pVar && _position == other._position;
@@ -224,6 +251,17 @@ inline bool Impl::VarPosition::operator == (const VarPosition& other) const
 inline std::strong_ordering Impl::VarPosition::operator <=> (const VarPosition& other) const
 {
 	return _position <=> other._position;
+}
+
+
+inline std::size_t Impl::VarPosition::target(std::ptrdiff_t n, std::size_t size) const
+{
+	const auto signedSize = static_cast<std::ptrdiff_t>(size);
+	const std::ptrdiff_t current = (_position == POSITION_END) ? signedSize : static_cast<std::ptrdiff_t>(_position);
+	if (n > signedSize - current || n < -current) throwOutOfRange(n);
+
+	const std::ptrdiff_t position = current + n;
+	return (position == signedSize) ? POSITION_END : static_cast<std::size_t>(position);
 }
 
 
