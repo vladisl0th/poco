@@ -3220,6 +3220,65 @@ void JSONTest::testObjectIteratorWriteUpdatesConversion()
 }
 
 
+void JSONTest::testArrayCopiesDoNotShareConversion()
+{
+	Poco::JSON::Array array;
+	array.add(1);
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(array)[0] == 1);
+
+	Var first(array);
+	Var second(array);
+	second[0] = 2;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(second.extract<Poco::JSON::Array>())[0] == 2);
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(first.extract<Poco::JSON::Array>())[0] == 1);
+
+	Poco::JSON::Array assigned;
+	assigned = array;
+	assigned.mutableValue(0) = 3;
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(assigned)[0] == 3);
+	assertTrue (static_cast<const Poco::Dynamic::Array&>(array)[0] == 1);
+}
+
+
+void JSONTest::testObjectCopiesDoNotShareConversion()
+{
+	Object object;
+	object.set("k", 1);
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 1);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(object)["k"] == 1);
+
+	Var first(object);
+	Var second(object);
+	second["k"] = 2;
+	const auto& secondObject = second.extract<Object>();
+	assertTrue (static_cast<const Poco::DynamicStruct&>(secondObject)["k"] == 2);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(secondObject)["k"] == 2);
+	const auto& firstObject = first.extract<Object>();
+	assertTrue (static_cast<const Poco::DynamicStruct&>(firstObject)["k"] == 1);
+	assertTrue (static_cast<const Poco::OrderedDynamicStruct&>(firstObject)["k"] == 1);
+
+	Object assigned;
+	assigned = object;
+	assigned.mutableValue(assigned.find("k")) = 3;
+	assertTrue (static_cast<const Poco::DynamicStruct&>(assigned)["k"] == 3);
+	assertTrue (static_cast<const Poco::DynamicStruct&>(object)["k"] == 1);
+}
+
+
+void JSONTest::testArrayRemoveUpdatesConversion()
+{
+	Poco::JSON::Array array;
+	array.add(1);
+	array.add(2);
+	assertEqual (2, static_cast<const Poco::Dynamic::Array&>(array).size());
+
+	array.remove(0);
+	const Poco::Dynamic::Array& converted = array;
+	assertEqual (1, converted.size());
+	assertTrue (converted[0] == 2);
+}
+
+
 CppUnit::Test* JSONTest::suite()
 {
 	CppUnit::TestSuite* pSuite = new CppUnit::TestSuite("JSONTest");
@@ -3290,6 +3349,9 @@ CppUnit::Test* JSONTest::suite()
 	CppUnit_addTest(pSuite, JSONTest, testArrayVarWriteUpdatesConversion);
 	CppUnit_addTest(pSuite, JSONTest, testObjectVarWriteUpdatesConversion);
 	CppUnit_addTest(pSuite, JSONTest, testObjectIteratorWriteUpdatesConversion);
+	CppUnit_addTest(pSuite, JSONTest, testArrayCopiesDoNotShareConversion);
+	CppUnit_addTest(pSuite, JSONTest, testObjectCopiesDoNotShareConversion);
+	CppUnit_addTest(pSuite, JSONTest, testArrayRemoveUpdatesConversion);
 
 	return pSuite;
 }

@@ -42,7 +42,14 @@ Array::Array(int options):
 }
 
 
-Array::Array(const Array& other) = default;
+// A copy builds its own cached conversion: a shared one would show the writes through one copy in the others.
+Array::Array(const Array& copy):
+	_values(copy._values),
+	_modified(true),
+	_escapeUnicode(copy._escapeUnicode),
+	_lowercaseHex(copy._lowercaseHex)
+{
+}
 
 
 Array::Array(Array&& other) noexcept:
@@ -60,8 +67,8 @@ Array& Array::operator = (const Array& other)
 	if (&other != this)
 	{
 		_values = other._values;
-		_pArray = other._pArray;
-		_modified = other._modified;
+		_pArray = nullptr;
+		_modified = true;
 		_escapeUnicode = other._escapeUnicode;
 		_lowercaseHex = other._lowercaseHex;
 	}

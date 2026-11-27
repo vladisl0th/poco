@@ -16,6 +16,7 @@
 #include "Poco/Data/SimpleRowFormatter.h"
 #include "Poco/String.h"
 #include "Poco/Exception.h"
+#include <compare>
 
 
 namespace Poco::Data {
@@ -294,22 +295,15 @@ bool Row::operator < (const Row& other) const
 			return false;
 
 		case COMPARE_AS_INTEGER:
-			if (_values[it->get<0>()].convert<Poco::Int64>() <
-				other._values[it->get<0>()].convert<Poco::Int64>())
-				return true;
-			else if (_values[it->get<0>()].convert<Poco::Int64>() !=
-				other._values[it->get<0>()].convert<Poco::Int64>())
-				return false;
-			break;
-
 		case COMPARE_AS_FLOAT:
-			if (_values[it->get<0>()].convert<double>() <
-				other._values[it->get<0>()].convert<double>())
-				return true;
-			// CodeQL [cpp/float-equality]: intentional exact comparison in dynamic type system
-			else if (_values[it->get<0>()].convert<double>() !=
-				other._values[it->get<0>()].convert<double>())
-				return false;
+			{
+				// Var compares numbers of different types by value; converting both to Int64 or double can throw.
+				const std::partial_ordering order = _values[it->get<0>()] <=> other._values[it->get<0>()];
+				if (std::is_lt(order))
+					return true;
+				else if (std::is_neq(order))
+					return false;
+			}
 			break;
 
 		case COMPARE_AS_STRING:

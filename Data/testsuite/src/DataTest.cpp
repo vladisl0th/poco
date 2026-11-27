@@ -63,6 +63,7 @@
 #include <utility>
 #include <array>
 #include <exception>
+#include <limits>
 
 
 using namespace Poco;
@@ -1288,6 +1289,34 @@ void DataTest::testRowSort()
 	row13.addSortField("1");
 
 	testRowStrictWeak(row13, row12, row11);
+}
+
+
+void DataTest::testRowSortNumbersByValue()
+{
+	Row small;
+	small.append("0", Poco::UInt64{1});
+	Row middle;
+	middle.append("0", static_cast<Poco::UInt64>(std::numeric_limits<Poco::Int64>::max()) + 1);
+	Row large;
+	large.append("0", std::numeric_limits<Poco::UInt64>::max());
+	testRowStrictWeak(small, middle, large);
+
+	// NULL in the sort column of an integer column sorts first.
+	Row null;
+	null.append("0", Poco::UInt64{0});
+	null.set(0, Var());
+	testRowStrictWeak(null, small, large);
+
+	// The sort map of a floating-point column, with an integer that double does not hold exactly.
+	Row floating;
+	floating.append("0", 9007199254740992.0);
+	Row integer;
+	integer.append("0", 0.0);
+	integer.set(0, Poco::Int64{9007199254740993});
+	Row infinite;
+	infinite.append("0", std::numeric_limits<double>::infinity());
+	testRowStrictWeak(floating, integer, infinite);
 }
 
 
@@ -3295,6 +3324,7 @@ CppUnit::Test* DataTest::suite()
 	CppUnit_addTest(pSuite, DataTest, testColumnList);
 	CppUnit_addTest(pSuite, DataTest, testRow);
 	CppUnit_addTest(pSuite, DataTest, testRowSort);
+	CppUnit_addTest(pSuite, DataTest, testRowSortNumbersByValue);
 	CppUnit_addTest(pSuite, DataTest, testSimpleRowFormatter);
 	CppUnit_addTest(pSuite, DataTest, testSimpleRowFormatterSwap);
 	CppUnit_addTest(pSuite, DataTest, testJSONRowFormatter);

@@ -41,6 +41,7 @@ Object::Object(int options):
 }
 
 
+// A copy builds its own cached conversions: shared ones would show the writes through one copy in the others.
 Object::Object(const Object& other) :
 	_values(other._values),
 	_preserveInsOrder(other._preserveInsOrder),

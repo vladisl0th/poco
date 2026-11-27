@@ -355,12 +355,7 @@ template <typename S>
 
 template <typename T, typename S>
 [[nodiscard]] bool converts(S value)
-	/// Returns true if Var converts value to T, false if it throws a RangeException.
-	/// A number converts to bool. char takes the values of an unsigned byte. An
-	/// integer converts to an integer that holds it and to a floating-point type
-	/// that holds it exactly. A floating-point value converts to an integer if it
-	/// is at least the lowest value of the integer and less than its highest value
-	/// plus one, and to a floating-point type if it is not finite or within its range.
+	/// Returns true if the conversion rule of Var gives a T for value, false if it gives a RangeException.
 {
 	using Target = std::conditional_t<std::is_same_v<T, char>, unsigned char, T>;
 	if constexpr (std::is_same_v<T, bool> || std::is_same_v<S, bool>)
@@ -385,7 +380,8 @@ template <typename T, typename S>
 	{
 		const long double limit = std::ldexp(1.0L, std::numeric_limits<Target>::digits);
 		const long double lowest = std::is_signed_v<Target> ? -limit : 0.0L;
-		return static_cast<long double>(value) >= lowest && static_cast<long double>(value) < limit;
+		const long double truncated = std::trunc(static_cast<long double>(value));
+		return truncated >= lowest && truncated < limit;
 	}
 }
 
@@ -5132,7 +5128,8 @@ void VarTest::testCharConvertsAsUnsignedByte()
 	catch (RangeException&) {}
 	try { (void) Var(256).convert<char>(); fail("must throw"); }
 	catch (RangeException&) {}
-	try { (void) Var(-0.5).convert<char>(); fail("must throw"); }
+	assertTrue (Var(-0.5).convert<char>() == '\0');
+	try { (void) Var(-1.0).convert<char>(); fail("must throw"); }
 	catch (RangeException&) {}
 }
 
@@ -6183,7 +6180,9 @@ void VarTest::testIncrementAndDecrement()
 	Var flag = true;
 	assertTrue (throws<InvalidArgumentException>([&flag] { return ++flag; }));
 	Var empty;
-	assertTrue (throws<InvalidArgumentException>([&empty] { return empty++; }));
+	assertTrue (throws<InvalidAccessException>([&empty] { return empty++; }));
+	assertTrue (throws<InvalidAccessException>([&empty] { return --empty; }));
+	assertTrue (empty.isEmpty());
 }
 
 
@@ -6561,6 +6560,109 @@ void VarTest::testLogicalOperatorsConvertToBool()
 }
 
 
+void VarTest::testJSONOutputOfNegativeZero()
+{
+	assertEqual ("0", Var::toString(Var(-0.0)));
+	assertEqual ("0", Var::toString(Var(-0.0f)));
+	assertEqual ("0", Var::toString(Var(-0.0L)));
+	assertEqual ("0", Var::toString(Var(0.0)));
+
+	const std::string json = Var::toString(Var::parse("[-0.0,-0e5,-1e-400,0.0]"));
+	assertEqual ("[ 0, 0, 0, 0 ]", json);
+	assertEqual (json, Var::toString(Var::parse(json)));
+}
+
+
+void VarTest::testFloatingPointToIntegerTruncates()
+{
+	assertTrue (Var(-0.5).convert<Poco::UInt32>() == 0);
+	assertTrue (Var(-0.9f).convert<Poco::UInt8>() == 0);
+	assertTrue (Var(-128.5).convert<Poco::Int8>() == -128);
+	assertTrue (Var(127.9).convert<Poco::Int8>() == 127);
+	assertTrue (Var(255.9L).convert<Poco::UInt8>() == 255);
+	assertTrue (throws<RangeException>([] { return Var(-1.0).convert<Poco::UInt32>(); }));
+	assertTrue (throws<RangeException>([] { return Var(-129.0).convert<Poco::Int8>(); }));
+	assertTrue (throws<RangeException>([] { return Var(128.0).convert<Poco::Int8>(); }));
+	assertTrue (throws<RangeException>([] { return Var(std::numeric_limits<double>::quiet_NaN()).convert<Poco::Int32>(); }));
+}
+
+
+void VarTest::testLocalDateTimeConvertsToUTC()
+{
+	const DateTime utc(2024, 1, 1, 8);
+	const Var local(LocalDateTime(7200, utc));
+	assertTrue (local.convert<Timestamp>() == utc.timestamp());
+	assertTrue (local.convert<DateTime>() == utc);
+	assertTrue (local.convert<Poco::Int64>() == utc.timestamp().epochMicroseconds());
+	assertTrue (local.convert<Poco::UInt64>() == static_cast<Poco::UInt64>(utc.timestamp().epochMicroseconds()));
+	assertTrue (local == Var(utc));
+	assertTrue (local == Var(utc.timestamp()));
+
+	const Var str(std::string("2024-01-01T10:00:00+02:00"));
+	assertTrue (Var(str.convert<LocalDateTime>()).convert<Timestamp>() == str.convert<Timestamp>());
+
+	// The UTC time of the last hour of the year 9999 at -02:00 is in the year 10000.
+	const Var late(LocalDateTime(-7200, DateTime(9999, 12, 31, 23), false));
+	assertTrue (throws<RangeException>([&late] { return late.convert<DateTime>(); }));
+	assertTrue (late.convert<Timestamp>() == DateTime(9999, 12, 31, 23).timestamp() + 2 * Timespan::HOURS);
+}
+
+
+void VarTest::testTimeStringOutsideDateTimeRange()
+{
+	for (const std::string text: {"9999-12-31T23:59:59.5-23:00", "0000-01-01T00:00:00.5+23:00", "9999-12-31T23:59:59-23:00"})
+	{
+		const Var str(text);
+		assertTrue (throws<RangeException>([&str] { return str.convert<DateTime>(); }));
+		assertTrue (throws<RangeException>([&str] { return str.convert<Timestamp>(); }));
+		assertTrue (throws<RangeException>([&str] { return str.convert<LocalDateTime>(); }));
+		const Var utf16(UnicodeConverter::to<UTF16String>(text));
+		assertTrue (throws<RangeException>([&utf16] { return utf16.convert<DateTime>(); }));
+		assertTrue (throws<RangeException>([&utf16] { return utf16.convert<LocalDateTime>(); }));
+	}
+
+	assertTrue (Var(std::string("9999-12-31T22:59:59-01:00")).convert<DateTime>() == DateTime(9999, 12, 31, 23, 59, 59));
+	assertTrue (Var(std::string("0000-01-01T01:00:00+01:00")).convert<DateTime>() == DateTime(0, 1, 1));
+	assertTrue (Var(std::string("0000-01-01T01:00:00+01:00")).convert<LocalDateTime>().utc() == DateTime(0, 1, 1));
+}
+
+
+void VarTest::testVisitorRejectsNullHandler()
+{
+	Visitor visitor;
+	void (*pHandler)(const int&) = nullptr;
+	assertTrue (throws<InvalidArgumentException>([&visitor, pHandler] { return visitor.addHandler<int>(pHandler); }));
+	assertTrue (throws<InvalidArgumentException>([&visitor] { return visitor.addHandler<int>(std::function<void(const int&)>()); }));
+	int (Dummy::*pMember)() const = nullptr;
+	assertTrue (throws<InvalidArgumentException>([&visitor, pMember] { return visitor.addHandler<Dummy>(pMember); }));
+	assertTrue (!visitor.visit(Var(1)));
+	assertTrue (!visitor.visit(Var(Dummy(1))));
+}
+
+
+void VarTest::testIteratorMoveByLowestDifference()
+{
+	Var array = std::vector<Var>{1, 2};
+	VarIterator it = array.begin();
+	constexpr auto LOWEST = std::numeric_limits<VarIterator::difference_type>::min();
+	assertTrue (throws<RangeException>([&it] { return it -= LOWEST; }));
+	assertTrue (throws<RangeException>([&it] { return it - LOWEST; }));
+	assertTrue (it == array.begin());
+}
+
+
+void VarTest::testCompareWithEnumerator()
+{
+	const Var small(Number::SMALL);
+	assertTrue (small == Number::SMALL);
+	assertTrue (small != Number::BIG);
+	assertTrue (Number::SMALL == small);
+	assertTrue (small < Number::BIG);
+	assertTrue (Number::BIG > small);
+	assertTrue (small == 32);
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -6723,6 +6825,13 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testAppendJSON);
 	CppUnit_addTest(pSuite, VarTest, testVisitorAcceptsAnyInvocable);
 	CppUnit_addTest(pSuite, VarTest, testLogicalOperatorsConvertToBool);
+	CppUnit_addTest(pSuite, VarTest, testJSONOutputOfNegativeZero);
+	CppUnit_addTest(pSuite, VarTest, testFloatingPointToIntegerTruncates);
+	CppUnit_addTest(pSuite, VarTest, testLocalDateTimeConvertsToUTC);
+	CppUnit_addTest(pSuite, VarTest, testTimeStringOutsideDateTimeRange);
+	CppUnit_addTest(pSuite, VarTest, testVisitorRejectsNullHandler);
+	CppUnit_addTest(pSuite, VarTest, testIteratorMoveByLowestDifference);
+	CppUnit_addTest(pSuite, VarTest, testCompareWithEnumerator);
 
 	return pSuite;
 }

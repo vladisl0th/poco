@@ -80,9 +80,10 @@ concept HasVarTypeId =
 
 template <typename T>
 concept VarOperand = !std::is_same_v<std::remove_cv_t<T>, Var> &&
-	(std::is_arithmetic_v<T> || StringOperand<T> || HasVarTypeId<T>);
+	(std::is_arithmetic_v<T> || std::is_enum_v<T> || StringOperand<T> || HasVarTypeId<T>);
 	/// The type of an operand of the arithmetic and comparison operators of Var
-	/// that is not a Var: a number, a string or a type that Var recognizes by a type id.
+	/// that is not a Var: a number, an enumeration, a string or a type that Var
+	/// recognizes by a type id.
 	/// The operators treat it as a Var holding it, a string as a Var holding a std::string
 	/// (see operandOf()). An operand of another type that converts to Var, for example
 	/// through a conversion operator, uses the operators that take a Var.
@@ -185,7 +186,8 @@ class Foundation_API Var
 	/// 	- two strings can be added, which concatenates them; a string is not parsed as a number
 	///
 	/// 	- prefix and postfix increment (++) and decrement (--) add or subtract 1 of the signedness of
-	/// 	  the integer held, and throw an InvalidArgumentException for any other value
+	/// 	  the integer held, and throw an InvalidArgumentException for any other value, an
+	/// 	  InvalidAccessException for an empty Var
 	///
 	/// 	- any other pair of operands, a bool among them, throws an InvalidArgumentException,
 	/// 	  an empty Var an InvalidAccessException
@@ -243,6 +245,7 @@ public:
 
 	void swap(Var& other) noexcept;
 		/// Swaps the content of the this Var with the other Var.
+		/// Neither Var may contain the other, as an element of an array or a struct does.
 
 	[[nodiscard]] ConstIterator begin() const;
 		/// Returns the const iterator at the first element (see BasicVarIterator).
@@ -384,6 +387,7 @@ public:
 		static_assert(std::is_same_v<T, std::remove_cvref_t<T>> && !std::is_pointer_v<T> && !std::is_array_v<T>,
 			"emplace() requires a type that is not a reference, cv-qualified, a pointer or an array");
 		static_assert(!std::is_same_v<T, Var>, "a Var cannot hold a Var");
+		static_assert(!Impl::StoredAsString<T>, "emplace() of a string view can dangle; use emplace<std::string>()");
 		T value(std::forward<Args>(args)...);
 		Var tmp;
 		tmp.moveIn(std::move(value));
@@ -697,19 +701,21 @@ public:
 		/// Parses a JSON text (RFC 8259) and returns its value: an object as a
 		/// DynamicStruct, an array as a std::vector<Var>, a string as a std::string,
 		/// true and false as bool and null as an empty Var. An integer is an Int64,
-		/// above the range of Int64 a UInt64, above that a double; a number with a
-		/// fraction or an exponent is a double. Escape sequences, \uXXXX with
+		/// outside the range of Int64 a UInt64 if it fits, otherwise a double; a number
+		/// with a fraction or an exponent is a double. Escape sequences, \uXXXX with
 		/// surrogate pairs among them, are decoded to UTF-8. The bytes of a string
 		/// are taken as they are, without a check that they are valid UTF-8. Of
 		/// members with the same name, the first one is kept.
 		///
-		/// Throws a SyntaxException if json is not a JSON text, if objects and arrays
-		/// are nested deeper than 128 levels or if a number is outside the range of double.
+		/// Throws a SyntaxException if json is not a JSON text, if an escape sequence
+		/// is an unpaired surrogate, if objects and arrays are nested deeper than
+		/// 128 levels or if a number is outside the range of double.
 
 	[[nodiscard]] static std::string toString(const Var& var);
 		/// Converts the Var to a string in JSON format. Note that toString(const Var&) will return
 		/// a different result than Var::convert<std::string>() and Var::toString()!
-		/// NaN and infinity are written as null.
+		/// NaN and infinity are written as null, a negative zero as 0. A finite long double
+		/// outside the range of double throws a RangeException.
 
 private:
 	[[nodiscard]] Var& getAt(std::size_t n);
@@ -799,7 +805,9 @@ private:
 		/// the old one is destroyed, because value may refer to the old content.
 	{
 		using ValueType = std::remove_cvref_t<T>;
-		if constexpr (std::is_arithmetic_v<ValueType>)
+		// A locally stored number is constructed without an allocation, so it cannot fail after clear().
+		if constexpr (std::is_arithmetic_v<ValueType> &&
+			Placeholder<VarHolder>::storesLocally<VarHolderImpl<ValueType>, ValueType>())
 		{
 			const ValueType copy = value;
 			clear();

@@ -325,6 +325,8 @@ inline BasicVarIterator<V>& BasicVarIterator<V>::operator += (difference_type n)
 template <typename V>
 inline BasicVarIterator<V>& BasicVarIterator<V>::operator -= (difference_type n)
 {
+	// -n is undefined for the lowest value, a move past the end of every Var.
+	if (n == std::numeric_limits<difference_type>::min()) throw RangeException("End of iterator reached.");
 	_position.advance(-n);
 	return *this;
 }

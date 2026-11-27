@@ -52,6 +52,7 @@
 #include <limits>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 
 using namespace std::string_literals;
@@ -3516,6 +3517,36 @@ void SQLiteTest::testRecordSetFilterOwnRows()
 }
 
 
+void SQLiteTest::testRecordSetFilterNull()
+{
+	Session session (Poco::Data::SQLite::Connector::KEY, "dummy.db");
+	session << "DROP TABLE IF EXISTS Ages", now;
+	session << "CREATE TABLE Ages (Name VARCHAR(30), Age INTEGER)", now;
+	session << "INSERT INTO Ages VALUES ('Lisa', 10), ('Marge', 40), ('Bart', NULL)", now;
+
+	Statement stmt = (session << "SELECT Name, Age FROM Ages", now);
+	RecordSet rs(stmt);
+	assertTrue (3 == rs.rowCount());
+
+	// an ordering comparison with NULL is false; NULL differs from every value
+	const std::vector<std::pair<RowFilter::Comparison, std::size_t>> expected = {
+		{RowFilter::VALUE_LESS_THAN, 1},
+		{RowFilter::VALUE_LESS_THAN_OR_EQUAL, 1},
+		{RowFilter::VALUE_GREATER_THAN, 1},
+		{RowFilter::VALUE_GREATER_THAN_OR_EQUAL, 1},
+		{RowFilter::VALUE_EQUAL, 0},
+		{RowFilter::VALUE_NOT_EQUAL, 3},
+		{RowFilter::VALUE_IS_NULL, 1}
+	};
+	for (const auto& [comparison, rows]: expected)
+	{
+		RowFilter::Ptr pFilter = new RowFilter(&rs);
+		pFilter->add("Age", comparison, 30);
+		assertEqual (rows, rs.rowCount());
+	}
+}
+
+
 void SQLiteTest::testOpenConnected()
 {
 	Session session (Poco::Data::SQLite::Connector::KEY, "dummy.db");
@@ -5285,6 +5316,7 @@ CppUnit::Test* SQLiteTest::suite()
 	CppUnit_addTest(pSuite, SQLiteTest, testSessionHandle);
 	CppUnit_addTest(pSuite, SQLiteTest, testRecordSetCopyFilter);
 	CppUnit_addTest(pSuite, SQLiteTest, testRecordSetFilterOwnRows);
+	CppUnit_addTest(pSuite, SQLiteTest, testRecordSetFilterNull);
 	CppUnit_addTest(pSuite, SQLiteTest, testOpenConnected);
 	CppUnit_addTest(pSuite, SQLiteTest, testReconnectTimeout);
 	CppUnit_addTest(pSuite, SQLiteTest, testStatementAfterReconnect);

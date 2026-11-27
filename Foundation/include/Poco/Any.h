@@ -113,6 +113,7 @@ public:
 
 	Any& swap(Any& other) noexcept
 		/// Swaps the content of the two Anys.
+		/// Neither Any may contain the other, as a value that holds an Any does.
 	{
 		if (this == &other) return *this;
 
@@ -141,7 +142,9 @@ public:
 		///   Any a = string("12345");
 	{
 		using HeldType = std::decay_t<ValueType>;
-		if constexpr (std::is_arithmetic_v<HeldType>)
+		// A locally stored number is constructed without an allocation, so it cannot fail after the old
+		// content is destroyed.
+		if constexpr (std::is_arithmetic_v<HeldType> && Placeholder<ValueHolder>::storesLocally<Holder<HeldType>, HeldType>())
 		{
 			// rhs may refer to the current content
 			const HeldType value = rhs;

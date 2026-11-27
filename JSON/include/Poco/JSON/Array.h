@@ -350,6 +350,7 @@ inline Array& Array::set(unsigned int index, const Dynamic::Var& value)
 inline void Array::remove(unsigned int index)
 {
 	_values.erase(_values.begin() + index);
+	_modified = true;
 }
 
 

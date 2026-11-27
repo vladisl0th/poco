@@ -238,12 +238,12 @@ template <typename To, typename From>
 	}
 	else if constexpr (std::is_integral_v<To>)
 	{
-		// lowest() and max() + 1 = 2^digits are exact in From, while max() may round up to 2^digits.
-		// The negated comparison rejects NaN.
+		// lowest() and 2^digits are exact in From (max() may round up); the negated comparison rejects NaN.
 		constexpr From LOWER = static_cast<From>(std::numeric_limits<To>::lowest());
 		constexpr From UPPER = static_cast<From>(std::uintmax_t{1} << (std::numeric_limits<To>::digits - 1)) * 2;
-		if (!(from >= LOWER && from < UPPER)) throwRangeException<To>(from);
-		return static_cast<To>(from);
+		const From truncated = std::trunc(from);
+		if (!(truncated >= LOWER && truncated < UPPER)) throwRangeException<To>(from);
+		return static_cast<To>(truncated);
 	}
 	else
 	{
@@ -277,6 +277,16 @@ template <typename To>
 }
 
 
+[[nodiscard]] constexpr bool isInDateTimeRange(Int64 microseconds)
+	/// Returns true if the given number of microseconds since the epoch is
+	/// within the years 0 to 9999, which DateTime supports.
+{
+	constexpr Int64 FIRST_MICROSECONDS = -62167219200000000; // 0000-01-01T00:00:00Z
+	constexpr Int64 END_MICROSECONDS = 253402300800000000; // 10000-01-01T00:00:00Z
+	return microseconds >= FIRST_MICROSECONDS && microseconds < END_MICROSECONDS;
+}
+
+
 template <typename T>
 [[nodiscard]] T timeFromEpochMicroseconds(Int64 microseconds)
 	/// Returns the Timestamp, DateTime or LocalDateTime of the given number of
@@ -287,9 +297,7 @@ template <typename T>
 {
 	if constexpr (!std::is_same_v<T, Timestamp>)
 	{
-		constexpr Int64 FIRST_MICROSECONDS = -62167219200000000; // 0000-01-01T00:00:00Z
-		constexpr Int64 END_MICROSECONDS = 253402300800000000; // 10000-01-01T00:00:00Z
-		if (microseconds < FIRST_MICROSECONDS || microseconds >= END_MICROSECONDS)
+		if (!isInDateTimeRange(microseconds))
 			throwRangeException<T>(microseconds);
 	}
 	return T(Timestamp(microseconds));
@@ -303,12 +311,17 @@ template <typename T>
 	/// Timestamp is the UTC time of str; a LocalDateTime keeps the time zone
 	/// offset of str.
 	///
-	/// Throws a BadCastException if str is not such a date and time.
+	/// Throws a BadCastException if str is not such a date and time, and a
+	/// RangeException if its UTC time is outside the years 0 to 9999.
 {
 	DateTime dateTime;
 	int tzd = 0;
 	if (!DateTimeParser::tryParse(DateTimeFormat::ISO8601_FRAC_FORMAT, str, dateTime, tzd))
 		throw BadCastException("string -> " + Poco::demangle<T>());
+
+	// The offset can move a time near the ends of the range of DateTime out of it.
+	if (!isInDateTimeRange(dateTime.timestamp().epochMicroseconds() - tzd * Timespan::SECONDS))
+		throw RangeException("string -> " + Poco::demangle<T>(), str);
 
 	if constexpr (std::is_same_v<T, LocalDateTime>)
 	{
@@ -1260,6 +1273,13 @@ public:
 			if (!std::isfinite(_val))
 			{
 				json.append("null");
+				return;
+			}
+			// A negative zero is written as 0, as JSON.stringify() writes it: the output
+			// must not depend on the platform, and "-0" would parse as the integer 0.
+			if (_val == 0)
+			{
+				json.push_back('0');
 				return;
 			}
 		}
@@ -2694,23 +2714,23 @@ public:
 
 	void convert(Int64& val) const override
 	{
-		val = _val.timestamp().epochMicroseconds();
+		val = utcTimestamp().epochMicroseconds();
 	}
 
 	void convert(UInt64& val) const override {
-		val = Impl::convertNumber<UInt64>(_val.timestamp().epochMicroseconds());
+		val = Impl::convertNumber<UInt64>(utcTimestamp().epochMicroseconds());
 	}
 
 #ifdef POCO_INT64_IS_LONG
 
 	void convert(long long& val) const override
 	{
-		val = _val.timestamp().epochMicroseconds();
+		val = utcTimestamp().epochMicroseconds();
 	}
 
 	void convert(unsigned long long& val) const override
 	{
-		val = Impl::convertNumber<unsigned long long>(_val.timestamp().epochMicroseconds());
+		val = Impl::convertNumber<unsigned long long>(utcTimestamp().epochMicroseconds());
 	}
 
 #endif
@@ -2727,7 +2747,8 @@ public:
 
 	void convert(DateTime& val) const override
 	{
-		val = _val.timestamp();
+		// The UTC time of a LocalDateTime near the end of the range of DateTime can be outside it.
+		val = Impl::timeFromEpochMicroseconds<DateTime>(utcTimestamp().epochMicroseconds());
 	}
 
 	void convert(LocalDateTime &ldt) const override
@@ -2737,7 +2758,7 @@ public:
 
 	void convert(Timestamp &ts) const override
 	{
-		ts = _val.timestamp();
+		ts = utcTimestamp();
 	}
 
 	VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
@@ -2811,6 +2832,12 @@ public:
 	}
 
 private:
+	[[nodiscard]] Timestamp utcTimestamp() const
+		/// Returns the UTC time of the value; LocalDateTime::timestamp() returns its local time.
+	{
+		return Timestamp::fromUtcTime(_val.utcTime());
+	}
+
 	LocalDateTime _val;
 };
 

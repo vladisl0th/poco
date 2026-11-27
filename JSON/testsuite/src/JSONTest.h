@@ -103,6 +103,9 @@ public:
 	void testArrayVarWriteUpdatesConversion();
 	void testObjectVarWriteUpdatesConversion();
 	void testObjectIteratorWriteUpdatesConversion();
+	void testArrayCopiesDoNotShareConversion();
+	void testObjectCopiesDoNotShareConversion();
+	void testArrayRemoveUpdatesConversion();
 
 	void setUp();
 	void tearDown();

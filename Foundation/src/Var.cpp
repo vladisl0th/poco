@@ -19,7 +19,6 @@
 #include "Poco/Bugcheck.h"
 #include "Poco/Exception.h"
 #include "Poco/Format.h"
-#include "Poco/LocalDateTime.h"
 #include "Poco/NumberParser.h"
 #include "Poco/NumericString.h"
 #include "Poco/Placeholder.h"
@@ -427,10 +426,6 @@ template <typename F, typename I>
 [[nodiscard]] Timestamp::TimeVal utcMicrosecondsOf(const VarHolder* pHolder)
 	/// Returns the UTC time of a date and time value in microseconds since the epoch.
 {
-	// The Timestamp of a LocalDateTime is its local time.
-	if (pHolder->type() == typeid(LocalDateTime))
-		return valueOf<LocalDateTime>(pHolder).utc().timestamp().epochMicroseconds();
-
 	Timestamp value(0);
 	pHolder->convert(value);
 	return value.epochMicroseconds();
@@ -453,6 +448,8 @@ template <typename F, typename I>
 	/// Returns 1 of the signedness of the integer value, which the increment
 	/// and decrement operators add and subtract.
 {
+	if (value.isEmpty())
+		throw InvalidAccessException("Can not calculate with an empty value.");
 	if (!value.isInteger())
 		throw InvalidArgumentException(Poco::format("Increment and decrement are not defined for %s", value.typeName()));
 	return value.isSigned() ? Var(Int64(1)) : Var(UInt64(1));

@@ -183,6 +183,13 @@ public:
 	void testAppendJSON();
 	void testVisitorAcceptsAnyInvocable();
 	void testLogicalOperatorsConvertToBool();
+	void testJSONOutputOfNegativeZero();
+	void testFloatingPointToIntegerTruncates();
+	void testLocalDateTimeConvertsToUTC();
+	void testTimeStringOutsideDateTimeRange();
+	void testVisitorRejectsNullHandler();
+	void testIteratorMoveByLowestDifference();
+	void testCompareWithEnumerator();
 
 	void setUp();
 	void tearDown();
@@ -306,9 +313,18 @@ private:
 		da = lowest;
 		assertEqual (std::numeric_limits<TS>::lowest(), da.convert<TS>());
 
-		da = std::nextafter(lowest, -std::numeric_limits<TL>::infinity());
-		try { (void) da.convert<TS>(); fail("must fail"); }
-		catch (Poco::RangeException&) {}
+		// The next value below lowest() converts only if it truncates to lowest().
+		const TL below = std::nextafter(lowest, -std::numeric_limits<TL>::infinity());
+		da = below;
+		if (std::trunc(below) == lowest)
+		{
+			assertEqual (std::numeric_limits<TS>::lowest(), da.convert<TS>());
+		}
+		else
+		{
+			try { (void) da.convert<TS>(); fail("must fail"); }
+			catch (Poco::RangeException&) {}
+		}
 
 		da = std::numeric_limits<TL>::quiet_NaN();
 		try { (void) da.convert<TS>(); fail("must fail"); }

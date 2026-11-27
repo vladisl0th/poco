@@ -43,6 +43,7 @@ public:
 	void testColumnList();
 	void testRow();
 	void testRowSort();
+	void testRowSortNumbersByValue();
 	void testSimpleRowFormatter();
 	void testSimpleRowFormatterSwap();
 	void testJSONRowFormatter();
