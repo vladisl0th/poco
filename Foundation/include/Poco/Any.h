@@ -110,11 +110,7 @@ public:
 	}
 
 	~Any() = default;
-		/// Destructor.
-		/// Small Object Optimization mode behavior:
-		/// Invokes the Placeholder destructor, which calls the
-		/// ValueHolder destructor explicitly (locally held Any), or
-		/// deletes the ValueHolder heap memory (heap-allocated Any).
+		/// Destroys the held value.
 
 	Any& swap(Any& other) noexcept
 		/// Swaps the content of the two Anys.
@@ -215,9 +211,7 @@ public:
 	}
 
 	[[nodiscard]] bool local() const
-		/// Returns true if data is held locally (ie. not allocated on the heap).
-		/// If POCO_NO_SOO is defined, it always return false.
-		/// The main purpose of this function is use for testing.
+		/// Returns true if the content is stored locally. Always false with POCO_NO_SOO.
 	{
 		return _valueHolder.isLocal();
 	}

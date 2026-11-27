@@ -29,6 +29,11 @@ endpoint of its HTTP server, and clients over a stream, a server process and Str
 AI (experimental) is a client library for large language model APIs with a minimal agent
 runtime, and a chat service an application serves its users with.
 
+<*Poco::Dynamic::Var*> follows one set of rules for conversions, arithmetic, comparisons,
+element access, iteration and JSON, moves values instead of copying them, and is faster. The
+deprecated <*DynamicAny*> headers and members are removed. The breaking changes below say what
+to write instead.
+
 !!Features
 
   - GH #5440 <*Data/SQLite*>: sqlite-vec vector search extension -- optional bundled
@@ -96,6 +101,34 @@ runtime, and a chat service an application serves its users with.
     CRC-32 unchanged (32), Adler-32 4.3 -> 46, CRC-64/XZ 79. Where the system zlib of an
     unbundled build is zlib-ng, CRC-32 and Adler-32 were already at this speed on x86-64, and
     CRC-32 goes from 11 to 29 on AArch64. An unbundled build needs zlib 1.2.9 or later.
+  - GH #5752 <*Foundation*>: <*Poco::Dynamic::Var*> has noexcept move operations, moves
+    rvalues in, and has <*emplace()*>, <*extract()*> that returns a reference to change the
+    value, <*Var(std::string_view)*>, <*isLocal()*>, <*appendJSON()*>, the operators <*%*> and
+    <*%=*>, and compound assignment to a built-in left operand; it holds a <*long double*> as a
+    number and writes it with the digits that convert back to the same value where the standard
+    library supports it (<*POCO_HAS_LONG_DOUBLE_CHARCONV*>), otherwise through <*double*>.
+    Its iterators are C++20 random-access
+    iterators, so the ranges algorithms work on the elements of a <*Var*>.
+    <*Poco::Dynamic::Struct*> is constructed from a braced list of name/value pairs, has <*at()*>,
+    <*tryEmplace()*>, <*insertOrAssign()*>, <*eraseIf()*>,
+    inserts by moving and looks members up by
+    <*std::string_view*> without building a <*std::string*>; <*Poco::TransparentStringHash*>.
+    Every <*Struct*> and <*Pair*> instantiation is held as a struct or a pair in a <*Var*>.
+    <*Poco::Any*> has noexcept move operations and stores a string literal as a pointer.
+    Foundation instantiates the holders of <*Var*> and <*Any*> for the predefined value types
+    and defines the others, so that their vtables and type information exist once, also for
+    a library built with hidden visibility (except with MinGW); the JSON and Data libraries
+    export the holders of their own value types in the same way.
+    <*Poco/Placeholder.h*> holds <*Poco::Placeholder*>, the storage of <*Any*> and <*Var*>;
+    <*Poco/ValueTypeId.h*> and <*Poco/Data/VarTypeIds.h*> define the ranges of the type ids of
+    the value types; <*Poco/TypeList.h*> has <*Poco::TypeIndex*> and <*Poco::TypeListConcat*>.
+    <*Poco/Config.h*> defines <*POCO_ALWAYS_INLINE*>.
+    <*Poco::JSON::Object::find()*> looks up a member without copying its value;
+    <*Poco::JSON::Object::mutableValue()*> and <*Poco::JSON::Array::mutableValue()*> return a
+    value for writing and mark the cached struct or array conversion as stale, as do the
+    non-const <*begin()*> and <*end()*> of <*Object*> and a write through a <*Var*> that holds a
+    JSON container. <*Poco::Timestamp*>, <*Poco::DateTime*>, <*Poco::LocalDateTime*>,
+    <*Poco::UUID*>, <*Poco::Data::Date*> and <*Poco::Data::Time*> are trivially copyable.
 
 !!Breaking Changes
 
@@ -148,6 +181,141 @@ runtime, and a chat service an application serves its users with.
     - <*poll()*>, <*available()*>, <*device()*>, <*baudRate()*>, <*parameters()*>,
       <*flowControl()*> and <*getRTS()*> are <*[[nodiscard]]*>, so discarding one of those
       results is a warning.
+  - GH #5752 <*Poco::Dynamic::Var*>, <*Poco::Dynamic::Struct*> and <*Poco::Any*> behave
+    differently in the following ways.
+    - A <*bool*> is not a number: <*isInteger()*>, <*isSigned()*> and <*isNumeric()*> are false
+      for it, and arithmetic with it throws <*Poco::InvalidArgumentException*>. It still
+      converts to 0 and 1, and a number converts to <*bool*> as <*value != 0*>. Code that
+      accepted a <*bool*> through <*isNumeric()*> also tests <*isBoolean()*>.
+    - A <*char*> converts as an unsigned byte (0 to 255) on every platform and is a one-character
+      string in arithmetic and comparisons: <*Var('a') == "a"*> is true, <*Var('a') == 97*> is
+      false, and a <*char*> with a number throws <*Poco::InvalidArgumentException*>.
+      <*isInteger()*>, <*isSigned()*> and <*isNumeric()*> are false for it, and a <*char*> is no
+      left operand of <*+=*> and the other compound assignments with a <*Var*>.
+      <*Poco::Data::Utility::formatVar()*> writes it as a quoted string. Hold a <*signed char*>
+      or <*unsigned char*>, or convert first (<*v.convert<int>() == 97*>), where the number is
+      meant.
+    - Conversions between numbers throw <*Poco::RangeException*> where the value does not fit or,
+      from an integer to a floating-point type, is not exact, while arithmetic rounds. Where
+      rounding is wanted, convert to <*Int64*> and cast. A
+      floating-point value converts to an integer by truncation, and the truncated value is
+      checked, so <*-0.5*> converts to 0; <*long*> and <*unsigned long*> convert at their own
+      width (a conversion to <*long*> went through a 32-bit integer); every integer type, not only
+      <*Int64*> and <*UInt64*>, converts to <*Poco::Timestamp*>, <*Poco::DateTime*> and
+      <*Poco::LocalDateTime*> as microseconds since the epoch, to <*Poco::DateTime*> and
+      <*Poco::LocalDateTime*> only within the years 0 to 9999. The messages
+      name the value, its type and the target type. A conversion that the holder does not
+      support throws <*Poco::BadCastException*> with a message that names the type held and the
+      target type (<*"Can not convert Poco::DateTime to Int8"*>), also for <*Pair*>, <*Struct*>
+      and the holders of <*Poco::JSON::Array*> and <*Poco::JSON::Object*>; only <*Object*> to a
+      time value stays <*Poco::NotImplementedException*>.
+      The removed <*POCO_VAR_RANGE_EXCEPTION*> and the protected conversion helpers of
+      <*Poco::Dynamic::VarHolder*> (<*convertToSmaller()*> and the others) are replaced by
+      <*Poco::Dynamic::Impl::convertNumber()*> for holders defined outside POCO.
+    - A string converts to a number with <*Poco::NumberParser*>, an integer at 64 bits, then with
+      the range check of the target: a decimal integer that does not fit throws
+      <*Poco::RangeException*>, also beyond 64 bits and for a negative number to an unsigned type
+      (<*"5000000000"*> to <*Int32*> threw <*Poco::SyntaxException*>), and other text
+      <*Poco::SyntaxException*>.
+    - Conversions between strings and time values keep fractional seconds, and a string with a
+      time zone offset converts to its UTC time. To keep the clock time of the string, convert it
+      to <*Poco::LocalDateTime*>, which keeps the offset; to write a time value without the
+      fraction, format it with <*Poco::DateTimeFormatter*> and <*DateTimeFormat::ISO8601_FORMAT*>.
+      A string whose offset moves its UTC time out of the years 0 to 9999 throws
+      <*Poco::RangeException*>. A <*Poco::LocalDateTime*> converts to <*Poco::Timestamp*>,
+      <*Poco::DateTime*> and 64-bit integers as its UTC time, as it compares, not as its clock
+      time.
+    - Arithmetic computes in <*long double*> if either operand holds one, otherwise in <*double*>
+      if either operand is floating point, in <*UInt64*> if both
+      are unsigned integers and in <*Int64*> otherwise, instead of in the type of the left operand.
+      Integer overflow and unsigned wrap throw <*Poco::RangeException*>, division and modulo by
+      zero <*Poco::InvalidArgumentException*>; a string is not parsed as a number; an empty
+      <*Var*> throws <*Poco::InvalidAccessException*>, also with <*++*> and <*--*>. <*++*>, <*--*>
+      and the compound assignments keep the type held, also an enumeration, and throw
+      <*Poco::RangeException*> at its limits, where integers became <*Int64*> or <*UInt64*> and
+      wrapped. An integer
+      that <*double*> does not hold exactly is rounded in floating-point arithmetic, where
+      <*convert<double>()*> throws. <*1 + v*> is a <*Var*>. Where another result type is wanted,
+      convert first: <*v.convert<int>() + 1*>. Ignoring the result of a binary arithmetic operator
+      is a warning.
+    - Comparisons order values by kind (empty, bool, number, string, date and time, other) and
+      numbers by value across their types: <*Var(2) < Var(10)*> is true, <*Var("1") == 1*> and
+      <*Var(2.5) == 2*> are false. An empty <*Var*> sorts first; a NaN follows every number and
+      equals every NaN. An enumeration operand compares as a <*Var*> holding it.
+      <*Poco::Data::RowFilter*> and the <*operator ==*> of <*Poco::Data::SQLite::Notifier*>
+      compare by these rules. Convert one side where values of different kinds must compare.
+      In a <*RowFilter*>, an ordering comparison with NULL is false, as it was.
+      <*Poco::Data::Row*> sorts numeric columns by these rules, so a <*UInt64*> above the range of
+      <*Int64*> no longer throws and NULL sorts first.
+    - <*operator ||*> and <*operator &&*> are the built-in operators: an empty <*Var*> throws
+      <*Poco::InvalidAccessException*>, and the right operand is evaluated only if needed. Test
+      <*isEmpty()*> first where a <*Var*> may be empty.
+    - <*operator []*> of a const <*Var*> never inserts; a missing member throws
+      <*Poco::NotFoundException*>. Test with <*Struct::contains()*>, or insert through a
+      non-const <*Var*>. An index on a <*Var*> that is no container throws
+      <*Poco::InvalidAccessException*>. A <*Var*> holding a <*Poco::JSON::Array*> or
+      <*Poco::JSON::Object*> gives access to its elements, and its <*size()*> is their number.
+    - <*Poco::Dynamic::VarIterator*> is an alias of <*BasicVarIterator<Var>*>: forward
+      declarations of it no longer compile, <*Var::ConstIterator*> yields <*const Var&*>,
+      <*VarIterator::POSITION_END*> is removed, and moving past <*end()*> throws
+      <*Poco::RangeException*>. Iterating a struct yields its member values. Include
+      <*Poco/Dynamic/VarIterator.h*> instead of declaring <*class VarIterator*>.
+    - <*Poco::Dynamic::Struct*> compares and hashes its keys transparently, which changes the full
+      types of <*DynamicStruct*> and <*OrderedDynamicStruct*> and the type of <*members()*>: use
+      the aliases, <*NameSet*> or <*auto*>. <*erase(iterator)*> returns the next iterator;
+      inserting into and erasing from an <*OrderedDynamicStruct*> invalidates references to its
+      members.
+    - A <*char**>, a character array and a <*std::string_view*> are stored as a <*std::string*>
+      copy; a null <*const char**> throws <*Poco::InvalidArgumentException*>. Read them with
+      <*extract<std::string>()*>.
+    - A moved-from <*Var*> or <*Any*> is empty. <*extract<T>()*> of a non-const <*Var*> returns
+      <*T&*>, so <*v.extract<DynamicStruct>()["x"]*> inserts <*x*>; read with <*Struct::at()*>.
+    - <*Poco::Dynamic::Var::parse()*> is a strict JSON parser that throws
+      <*Poco::SyntaxException*> for every rejected input, and <*Poco::RangeException*> for a
+      number that neither 64-bit integer type nor <*double*> holds; an integer is an <*Int64*> if it
+      fits, so read it with <*convert<UInt64>()*> rather than <*extract<UInt64>()*>. Code that
+      caught <*Poco::DataFormatException*> also catches <*Poco::RangeException*>.
+    - <*Poco::Dynamic::Var::toString(const Var&)*> writes NaN and infinity as <*null*> and a
+      negative zero as 0 on every platform.
+    - <*Poco::Dynamic::Visitor::addHandler()*> takes any invocable, and ignoring its result is a
+      warning; the name of an overloaded function needs a <*static_cast*> to the handler type. A
+      null function pointer, a null member pointer or an empty <*std::function*> throws
+      <*Poco::InvalidArgumentException*>.
+    - Removed: <*Poco/DynamicAny.h*>, <*Poco/DynamicStruct.h*>, <*Poco/DynamicAnyHolder.h*> and
+      <*Poco::DynamicAny*> (use <*Poco/Dynamic/Var.h*>, <*Poco/Dynamic/Struct.h*>,
+      <*Poco/Dynamic/VarHolder.h*> and <*Poco::Dynamic::Var*>), <*Var::empty()*> (use
+      <*clear()*>), <*Poco::UnsafeAnyCast()*> (use <*Poco::AnyCast()*>), <*Poco::TypeSizeGT*>
+      (no replacement), and the default argument of <*VarHolder::clone()*> (pass <*nullptr*>).
+    - A <*VarHolder*> specialization outside POCO returns false from <*isArray()*> unless it
+      overrides it, and overrides <*size()*>, <*at()*> and <*element()*> if it holds a container
+      of <*Var*>. <*VarHolder*> has new virtual functions: recompile code that derives from it.
+    - The headers of <*Any*>, <*Var*>, their holders and the JSON and Data value types include
+      fewer other headers: <*Poco/Format.h*>, <*Poco/String.h*>, <*Poco/NumberFormatter.h*>,
+      <*Poco/DateTimeFormatter.h*>, <*Poco/DateTimeParser.h*>, <*Poco/UnicodeConverter.h*>,
+      <*Poco/Exception.h*> (from <*Poco/Any.h*>), <*Poco/Any.h*> (from <*Poco/Dynamic/Var.h*>) and
+      <*sstream*> (from <*Poco/JSON/Object.h*> and <*Poco/JSON/Array.h*>) among them. Code that
+      uses their declarations without including them includes them.
+  - GH #5752 <*Poco::NumberParser*> and the <*std::string*> overloads of <*Poco::strToInt()*>,
+    <*strToFloat()*> and <*strToDouble()*> follow one rule for every number: leading and trailing
+    white space is skipped (an integer with trailing white space, <*"7 "*>, was invalid); a
+    floating-point number accepts one <*f*> or <*F*> suffix at its end (<*"1.5f"*>), and an <*f*>
+    anywhere else makes the text invalid, where every <*f*> was removed (<*"1f5"*> parsed as 15);
+    a floating-point number may start with <*+*> on every platform; a floating-point number
+    below the range of its type parses as zero and one above it is rejected (<*strToDouble()*>
+    returns false, <*NumberParser::parseFloat()*> throws <*Poco::SyntaxException*>), independent
+    of <*LC_NUMERIC*>. The
+    <*char**> overloads skip white space and accept <*+*> as well, but take no separators and no
+    suffix. Code that must reject white space around a number checks for it before parsing; code
+    that parsed text with an <*f*> inside a number removes it first.
+
+!!Recommended Usage of Var, Struct and Any
+
+The POCO Dynamic Values User Guide (Foundation library) describes the concepts and rules of
+<*Poco::Any*>, <*Poco::Dynamic::Var*> and <*Poco::Dynamic::Struct*>, with examples and measured
+recommendations: change values in place through <*extract<T>()*> of a non-const <*Var*>; iterate a
+struct or use <*std::views::keys()*> instead of <*members()*>; write JSON with <*appendJSON()*>
+into one reused buffer; pass <*std::string_view*> to <*Var::parse()*> and the struct lookups; move
+values instead of copying them; construct with <*emplace<T>()*>; convert once, outside of loops.
 
 !!Bug Fixes and Improvements
 
@@ -156,6 +324,16 @@ runtime, and a chat service an application serves its users with.
     undeclarations) are no longer forwarded to the handlers. Since 1.15.4 the exception is stored
     and the parse is stopped with <*XML_StopParser()*>, so handlers received these events after
     their own exception.
+  - GH #5752 <*Poco::Dynamic::Var*>, <*Poco::Any*>: copy assignment leaves the target unchanged
+    when it throws and is safe when the source is part of the target (<*v = v["a"]*>); values
+    are stored aligned; <*swap()*> is correct for every combination of locally stored and
+    heap-allocated values, where neither operand contains the other; <*Struct*> and
+    <*Pair*> are moved instead of copied. <*Var*> is faster: types are recognized by a numeric
+    id, struct members are found by <*std::string_view*>, and the JSON output is written into one
+    buffer. A fuzz target checks <*Var::parse()*> and the JSON output.
+  - GH #5752 <*Poco::JSON::Array*>, <*Poco::JSON::Object*>: a copy does not share the cached
+    conversion with the original, so a write through one copy does not change the conversion of
+    the others; <*Array::remove()*> marks the cached conversion as stale.
 
 
 !!!Release 1.15.4

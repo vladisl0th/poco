@@ -358,7 +358,8 @@ public:
 	template <typename T>
 	[[nodiscard]] T& extract()
 		/// Returns a reference to the actual value, through which
-		/// the value can be changed.
+		/// the value can be changed. Use it to change a value in place
+		/// instead of copying it out, changing the copy and assigning it back.
 		///
 		/// Must be instantiated with the exact type of
 		/// the stored value, otherwise a BadCastException
@@ -373,6 +374,7 @@ public:
 		/// Replaces the content with a T constructed from args and
 		/// returns a reference to it. The arguments may refer to the
 		/// current content. If the construction throws, the Var is unchanged.
+		/// Use it instead of constructing a temporary T and assigning it to the Var.
 	{
 		static_assert(std::is_same_v<T, std::remove_cvref_t<T>> && !std::is_pointer_v<T> && !std::is_array_v<T>,
 			"emplace() requires a type that is not a reference, cv-qualified, a pointer or an array");

@@ -178,7 +178,7 @@ public:
 	}
 
 	[[nodiscard]] inline bool contains(LookupKey name) const
-		/// Returns true if the Struct contains a member with the given name
+		/// Returns true if the Struct contains a member with the given name.
 	{
 		return _data.contains(name);
 	}
