@@ -959,6 +959,48 @@ std::partial_ordering Var::operator <=> (const Var& other) const
 }
 
 
+std::string Var::typeName(bool demangle) const
+{
+	VarHolder* pHolder = content();
+	return (pHolder != nullptr) ? demangle ? Poco::demangle(pHolder->type().name()) : pHolder->type().name() : std::string();
+}
+
+
+template <typename T, typename E>
+VarHolderImpl<T>* Var::holderImpl(const std::string errorMessage) const
+{
+	VarHolderImpl<T>* pHolderImpl = holderOf<T>();
+	if (pHolderImpl != nullptr)
+		return pHolderImpl;
+
+	if (content() == nullptr)
+		throwEmptyAccess();
+	else
+		throw E(errorMessage);
+}
+
+
+void Var::throwEmptyConversion()
+{
+	throw InvalidAccessException("Can not convert empty value.");
+}
+
+
+void Var::throwEmptyAccess()
+{
+	throw InvalidAccessException("Can not access empty value.");
+}
+
+
+void Var::throwExtractError(const VarHolder* pHolder, const std::type_info& to)
+{
+	if (pHolder == nullptr)
+		throw InvalidAccessException("Can not extract empty value.");
+	else
+		throw BadCastException("Can not convert " + Poco::demangle(pHolder->type().name()) + " to " + Poco::demangle(to.name()) + ".");
+}
+
+
 char& Var::at(std::size_t n)
 {
 	if (isString())

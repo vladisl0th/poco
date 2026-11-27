@@ -76,6 +76,10 @@ if(BUILD_SHARED_LIBS)
 		DEBUG_POSTFIX "d"
 		# The test requires the library named TestLibrary. By default it is prefixed with lib.
 		PREFIX ""
+		# Hidden visibility, as many applications build their libraries, so that values created
+		# in the library must use the instantiations that Foundation exports.
+		CXX_VISIBILITY_PRESET hidden
+		VISIBILITY_INLINES_HIDDEN ON
 	)
 
 	# The test is run in the runtime directory. So the TestLibrary is built there too because it is used by the tests

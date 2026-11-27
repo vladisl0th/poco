@@ -401,29 +401,6 @@ private:
 };
 
 
-// With MinGW, a DLL does not export the inline members of an explicit instantiation,
-// so code that uses the template instantiates it itself.
-#if !defined(POCO_COMPILER_MINGW)
-#if defined(POCO_OS_FAMILY_WINDOWS) && defined(Foundation_EXPORTS)
-
-extern template class Struct<std::string>;
-extern template class Struct<int>;
-
-extern template class Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
-extern template class Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
-
-#else
-
-extern template class Foundation_API Struct<std::string>;
-extern template class Foundation_API Struct<int>;
-
-extern template class Foundation_API Struct<std::string, Poco::OrderedMap<std::string, Var, TransparentStringHash, std::equal_to<>>, Poco::OrderedSet<std::string>>;
-extern template class Foundation_API Struct<int, OrderedMap<int, Var>, OrderedSet<int>>;
-
-#endif
-#endif
-
-
 namespace Impl {
 
 
@@ -481,66 +458,6 @@ public:
 		return typeid(ValueType);
 	}
 
-	void convert(Int8&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to Int8");
-	}
-
-	void convert(Int16&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to Int16");
-	}
-
-	void convert(Int32&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to Int32");
-	}
-
-	void convert(Int64&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to Int64");
-	}
-
-	void convert(UInt8&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to UInt8");
-	}
-
-	void convert(UInt16&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to UInt16");
-	}
-
-	void convert(UInt32&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to UInt32");
-	}
-
-	void convert(UInt64&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to UInt64");
-	}
-
-	void convert(bool&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to bool");
-	}
-
-	void convert(float&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to float");
-	}
-
-	void convert(double&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to double");
-	}
-
-	void convert(char&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to char");
-	}
-
 	void convert(std::string& val) const override
 	{
 		val = structToString(_val);
@@ -549,21 +466,6 @@ public:
 	void appendJSON(std::string& json) const override
 	{
 		Impl::structToJSON(_val, json);
-	}
-
-	void convert(Poco::DateTime&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to DateTime");
-	}
-
-	void convert(Poco::LocalDateTime&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to LocalDateTime");
-	}
-
-	void convert(Poco::Timestamp&) const override
-	{
-		throw BadCastException("Cannot cast Struct type to Timestamp");
 	}
 
 	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
@@ -581,11 +483,6 @@ public:
 		return _val;
 	}
 
-	[[nodiscard]] bool isArray() const override
-	{
-		return false;
-	}
-
 	[[nodiscard]] bool isStruct() const override
 	{
 		return true;
@@ -594,26 +491,6 @@ public:
 	[[nodiscard]] bool isOrdered() const override
 	{
 		return Impl::IS_ORDERED_MAP<MapType>;
-	}
-
-	[[nodiscard]] bool isInteger() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isSigned() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isNumeric() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isString() const override
-	{
-		return false;
 	}
 
 	[[nodiscard]] std::size_t size() const override
@@ -690,6 +567,9 @@ using OrderedDynamicStruct = Dynamic::Struct<std::string, Poco::OrderedMap<std::
 
 
 } // namespace Poco
+
+
+#include "Poco/Dynamic/StructInstantiations.h"
 
 
 #endif // Foundation_Struct_INCLUDED

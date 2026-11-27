@@ -60,6 +60,11 @@ concept AnyValue = !std::is_same_v<std::decay_t<T>, Any> && !std::is_function_v<
 	/// a pointer to its first character.
 
 
+[[noreturn]] void Foundation_API throwAnyCastError(const char* function, const std::type_info* pHeld, const std::type_info& requested);
+	/// Throws the BadCastException of the cast function for an Any that holds a value of
+	/// type *pHeld, or is empty if pHeld is null, instead of the requested type.
+
+
 } // namespace Impl
 
 
@@ -142,13 +147,14 @@ public:
 		///   Any a = string("12345");
 	{
 		using HeldType = std::decay_t<ValueType>;
-		// A locally stored number is constructed without an allocation, so it cannot fail after the old
-		// content is destroyed.
-		if constexpr (std::is_arithmetic_v<HeldType> && Placeholder<ValueHolder>::storesLocally<Holder<HeldType>, HeldType>())
+		// Nothing can throw after the old content is destroyed: the value is already taken out,
+		// and a locally stored holder is built from it without an exception.
+		if constexpr (std::is_nothrow_constructible_v<HeldType, ValueType&&> && std::is_nothrow_move_constructible_v<HeldType> &&
+			Placeholder<ValueHolder>::storesLocally<Holder<HeldType>, HeldType>())
 		{
 			// rhs may refer to the current content
-			const HeldType value = rhs;
-			construct(value);
+			HeldType value(std::forward<ValueType>(rhs));
+			construct(std::move(value));
 		}
 		else
 		{
@@ -417,19 +423,7 @@ template <typename ValueType>
 
 	NonRef* result = AnyCast<NonRef>(&operand);
 	if (!result)
-	{
-		std::string s(__func__);
-		s.append(": Failed to convert between Any types "s);
-		if (operand.content())
-		{
-			s.append(1, '(');
-			s.append(Poco::demangle(operand.content()->type().name()));
-			s.append(" => ");
-			s.append(Poco::demangle<ValueType>());
-			s.append(1, ')');
-		}
-		throw BadCastException(s);
-	}
+		Impl::throwAnyCastError(__func__, operand.empty() ? nullptr : &operand.type(), typeid(ValueType));
 	return *result;
 }
 
@@ -460,19 +454,7 @@ template <typename ValueType>
 {
 	ValueType* result = AnyCast<ValueType>(const_cast<Any*>(&operand));
 	if (!result)
-	{
-		std::string s(__func__);
-		s.append(": Failed to convert between Any types "s);
-		if (operand.content())
-		{
-			s.append(1, '(');
-			s.append(Poco::demangle(operand.content()->type().name()));
-			s.append(" => ");
-			s.append(Poco::demangle<ValueType>());
-			s.append(1, ')');
-		}
-		throw BadCastException(s);
-	}
+		Impl::throwAnyCastError(__func__, operand.empty() ? nullptr : &operand.type(), typeid(ValueType));
 	return *result;
 }
 
@@ -486,19 +468,7 @@ template <typename ValueType>
 {
 	ValueType* result = AnyCast<ValueType>(&operand);
 	if (!result)
-	{
-		std::string s(__func__);
-		s.append(": Failed to convert between Any types "s);
-		if (operand.content())
-		{
-			s.append(1, '(');
-			s.append(Poco::demangle(operand.content()->type().name()));
-			s.append(" => ");
-			s.append(Poco::demangle<ValueType>());
-			s.append(1, ')');
-		}
-		throw BadCastException(s);
-	}
+		Impl::throwAnyCastError(__func__, operand.empty() ? nullptr : &operand.type(), typeid(ValueType));
 	return *result;
 }
 
@@ -524,6 +494,9 @@ template <typename ValueType>
 
 
 } // namespace Poco
+
+
+#include "Poco/AnyInstantiations.h"
 
 
 #endif

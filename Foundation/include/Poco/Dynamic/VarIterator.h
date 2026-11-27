@@ -385,4 +385,7 @@ inline void swap(BasicVarIterator<V>& it1, BasicVarIterator<V>& it2) noexcept
 } // namespace Poco::Dynamic
 
 
+#include "Poco/Dynamic/VarIteratorInstantiations.h"
+
+
 #endif // Foundation_VarIterator_INCLUDED

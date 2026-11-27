@@ -6011,7 +6011,7 @@ void VarTest::testStructAndPairCastMessages()
 	}
 	catch (BadCastException& exc)
 	{
-		assertEqual ("Cannot cast Pair type to DateTime", messageOf(exc));
+		assertEqual ("Can not convert " + Poco::demangle<Pair<std::string>>() + " to DateTime", messageOf(exc));
 	}
 
 	const Var ds(DynamicStruct{});
@@ -6022,7 +6022,7 @@ void VarTest::testStructAndPairCastMessages()
 	}
 	catch (BadCastException& exc)
 	{
-		assertEqual ("Cannot cast Struct type to Timestamp", messageOf(exc));
+		assertEqual ("Can not convert " + Poco::demangle<DynamicStruct>() + " to Timestamp", messageOf(exc));
 	}
 }
 

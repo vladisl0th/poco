@@ -289,7 +289,7 @@ public:
 		VarHolder* pHolder = content();
 
 		if (!pHolder)
-			throw InvalidAccessException("Can not convert empty value.");
+			throwEmptyConversion();
 
 		pHolder->convert(val);
 	}
@@ -315,7 +315,7 @@ public:
 		VarHolder* pHolder = content();
 
 		if (!pHolder)
-			throw InvalidAccessException("Can not convert empty value.");
+			throwEmptyConversion();
 
 		T result;
 		pHolder->convert(result);
@@ -336,18 +336,7 @@ public:
 		/// not available for the given type.
 		/// Throws InvalidAccessException if Var is empty.
 	{
-		const VarHolderImpl<T>* pHolderImpl = holderOf<T>();
-		if (pHolderImpl != nullptr)
-			return pHolderImpl->value();
-
-		VarHolder* pHolder = content();
-
-		if (!pHolder)
-			throw InvalidAccessException("Can not convert empty value.");
-
-		T result;
-		pHolder->convert(result);
-		return result;
+		return convert<T>();
 	}
 
 	template <typename T>
@@ -363,14 +352,7 @@ public:
 		if (pHolderImpl != nullptr)
 			return pHolderImpl->value();
 
-		VarHolder* pHolder = content();
-
-		if (!pHolder)
-			throw InvalidAccessException("Can not extract empty value.");
-		else
-			throw BadCastException(Poco::format("Can not convert %s to %s.",
-				Poco::demangle(pHolder->type().name()),
-				Poco::demangle<T>()));
+		throwExtractError(content(), typeid(T));
 	}
 
 	template <typename T>
@@ -759,17 +741,17 @@ private:
 	}
 
 	template <typename T, typename E>
-	[[nodiscard]] VarHolderImpl<T>* holderImpl(const std::string errorMessage = "") const
-	{
-		VarHolderImpl<T>* pHolderImpl = holderOf<T>();
-		if (pHolderImpl != nullptr)
-			return pHolderImpl;
+	[[nodiscard]] VarHolderImpl<T>* holderImpl(const std::string errorMessage = "") const;
 
-		if (content() == nullptr)
-			throw InvalidAccessException("Can not access empty value.");
-		else
-			throw E(errorMessage);
-	}
+	[[noreturn]] static void throwEmptyConversion();
+		/// Throws the InvalidAccessException of a conversion of an empty Var.
+
+	[[noreturn]] static void throwEmptyAccess();
+		/// Throws the InvalidAccessException of an access to the elements of an empty Var.
+
+	[[noreturn]] static void throwExtractError(const VarHolder* pHolder, const std::type_info& to);
+		/// Throws the exception of extract() for a Var whose holder pHolder does not hold a value
+		/// of type to: an InvalidAccessException if pHolder is null, otherwise a BadCastException.
 
 	template <typename T>
 	[[nodiscard]] VarHolderImpl<T>* holderOf() const
@@ -822,13 +804,14 @@ private:
 		/// the old one is destroyed, because value may refer to the old content.
 	{
 		using ValueType = std::remove_cvref_t<T>;
-		// A locally stored number is constructed without an allocation, so it cannot fail after clear().
-		if constexpr (std::is_arithmetic_v<ValueType> &&
+		// Nothing can throw after the old content is destroyed: the value is already taken out,
+		// and a locally stored holder is built from it without an exception.
+		if constexpr (std::is_nothrow_constructible_v<ValueType, T&&> && std::is_nothrow_move_constructible_v<ValueType> &&
 			Placeholder<VarHolder>::storesLocally<VarHolderImpl<ValueType>, ValueType>())
 		{
-			const ValueType copy = value;
+			ValueType copy(std::forward<T>(value));
 			clear();
-			construct(copy);
+			moveIn(std::move(copy));
 		}
 		else
 		{
@@ -893,13 +876,6 @@ inline const std::type_info& Var::type() const
 }
 
 
-inline std::string Var::typeName(bool demangle) const
-{
-	VarHolder* pHolder = content();
-	return (pHolder != nullptr) ? demangle ? Poco::demangle(pHolder->type().name()) : pHolder->type().name() : std::string();
-}
-
-
 inline Var::ConstIterator Var::begin() const
 {
 	return {this, false};
@@ -927,7 +903,7 @@ inline Var::Iterator Var::end()
 inline Var& Var::getAt(std::size_t n)
 {
 	VarHolder* pHolder = content();
-	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	if (pHolder == nullptr) throwEmptyAccess();
 	return pHolder->at(n);
 }
 
@@ -935,7 +911,7 @@ inline Var& Var::getAt(std::size_t n)
 inline const Var& Var::getAt(std::size_t n) const
 {
 	const VarHolder* pHolder = content();
-	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	if (pHolder == nullptr) throwEmptyAccess();
 	return pHolder->at(n);
 }
 
@@ -943,7 +919,7 @@ inline const Var& Var::getAt(std::size_t n) const
 inline Var& Var::getAt(std::string_view name)
 {
 	VarHolder* pHolder = content();
-	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	if (pHolder == nullptr) throwEmptyAccess();
 	return pHolder->at(name);
 }
 
@@ -951,7 +927,7 @@ inline Var& Var::getAt(std::string_view name)
 inline const Var& Var::getAt(std::string_view name) const
 {
 	const VarHolder* pHolder = content();
-	if (pHolder == nullptr) throw InvalidAccessException("Can not access empty value.");
+	if (pHolder == nullptr) throwEmptyAccess();
 	return pHolder->at(name);
 }
 
@@ -1289,6 +1265,9 @@ inline T& operator %= (T& left, const Var& right)
 
 
 } // namespace Poco::Dynamic
+
+
+#include "Poco/Dynamic/VarInstantiations.h"
 
 
 #endif // Foundation_Var_INCLUDED

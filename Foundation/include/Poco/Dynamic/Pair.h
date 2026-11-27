@@ -76,7 +76,7 @@ public:
 	}
 
 	Pair& operator = (const Pair& other) = default;
-		/// Copy constructs Pair from another pair.
+		/// Assigns another pair.
 
 	Pair& operator = (Pair&& other) noexcept(std::is_nothrow_move_assignable_v<Data>) = default;
 		/// Moves the other pair into the Pair.
@@ -133,86 +133,11 @@ public:
 		return typeid(Pair<K>);
 	}
 
-	void convert(Int8&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to Int8");
-	}
-
-	void convert(Int16&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to Int16");
-	}
-
-	void convert(Int32&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to Int32");
-	}
-
-	void convert(Int64&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to Int64");
-	}
-
-	void convert(UInt8&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to UInt8");
-	}
-
-	void convert(UInt16&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to UInt16");
-	}
-
-	void convert(UInt32&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to UInt32");
-	}
-
-	void convert(UInt64&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to UInt64");
-	}
-
-	void convert(bool&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to bool");
-	}
-
-	void convert(float&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to float");
-	}
-
-	void convert(double&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to double");
-	}
-
-	void convert(char&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to char");
-	}
-
 	void convert(std::string& val) const override;
 
 	void appendJSON(std::string& json) const override
 	{
 		_val.appendJSON(json);
-	}
-
-	void convert(Poco::DateTime&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to DateTime");
-	}
-
-	void convert(Poco::LocalDateTime&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to LocalDateTime");
-	}
-
-	void convert(Poco::Timestamp&) const override
-	{
-		throw BadCastException("Cannot cast Pair type to Timestamp");
 	}
 
 	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
@@ -228,36 +153,6 @@ public:
 	[[nodiscard]] const Pair<K>& value() const
 	{
 		return _val;
-	}
-
-	[[nodiscard]] bool isArray() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isStruct() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isInteger() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isSigned() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isNumeric() const override
-	{
-		return false;
-	}
-
-	[[nodiscard]] bool isString() const override
-	{
-		return false;
 	}
 
 	using VarHolder::at;
@@ -291,6 +186,9 @@ void VarHolderImpl<Pair<K>>::convert(std::string& val) const
 
 
 } // namespace Poco::Dynamic
+
+
+#include "Poco/Dynamic/PairInstantiations.h"
 
 
 #endif // Foundation_Pair_INCLUDED
