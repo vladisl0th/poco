@@ -25,6 +25,7 @@
 #include "Poco/OrderedMap.h"
 #include "Poco/OrderedSet.h"
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <string_view>
@@ -123,6 +124,13 @@ public:
 
 	Struct(const Data& val): _data(val)
 		/// Creates the Struct from the given value.
+	{
+	}
+
+	Struct(std::initializer_list<ValueType> members): _data(members)
+		/// Creates the Struct from name/value pairs, also from a single pair:
+		/// DynamicStruct s = {{"name", "value"}}. Of pairs with the same name,
+		/// the first one is kept.
 	{
 	}
 

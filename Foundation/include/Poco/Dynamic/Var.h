@@ -281,8 +281,8 @@ public:
 		///
 		/// Throws a RangeException if the value does not fit
 		/// into the result variable.
-		/// Throws a NotImplementedException if conversion is
-		/// not available for the given type.
+		/// Throws a BadCastException if the type held has no
+		/// conversion to T.
 		/// Throws InvalidAccessException if Var is empty.
 	{
 		VarHolder* pHolder = content();
@@ -303,8 +303,8 @@ public:
 		///
 		/// Throws a RangeException if the value does not fit
 		/// into the result variable.
-		/// Throws a NotImplementedException if conversion is
-		/// not available for the given type.
+		/// Throws a BadCastException if the type held has no
+		/// conversion to T.
 		/// Throws InvalidAccessException if Var is empty.
 	{
 		const VarHolderImpl<T>* pHolderImpl = holderOf<T>();
@@ -331,8 +331,8 @@ public:
 		///
 		/// Throws a RangeException if the value does not fit
 		/// into the result variable.
-		/// Throws a NotImplementedException if conversion is
-		/// not available for the given type.
+		/// Throws a BadCastException if the type held has no
+		/// conversion to T.
 		/// Throws InvalidAccessException if Var is empty.
 	{
 		return convert<T>();
@@ -876,15 +876,23 @@ static_assert(std::is_nothrow_move_assignable_v<Var>, "the move assignment of Va
 inline Var::Var() = default;
 
 
-// Inlined also where the compiler would keep them out of line: the call costs more than the copy of a short string.
-// They delegate to Var(T&&), so that the string is built before the placeholder, which then needs no cleanup.
+// Force-inlined, except with MSVC, where the call into the DLL is faster. They delegate to Var(T&&),
+// so that the placeholder needs no cleanup if the copy of the string throws.
+#if defined(_MSC_VER)
+inline Var::Var(const char* pVal):
+#else
 POCO_ALWAYS_INLINE Var::Var(const char* pVal):
+#endif
 	Var(copyOf(pVal))
 {
 }
 
 
+#if defined(_MSC_VER)
+inline Var::Var(std::string_view val):
+#else
 POCO_ALWAYS_INLINE Var::Var(std::string_view val):
+#endif
 	Var(std::string(val))
 {
 }

@@ -25,6 +25,14 @@ POCO_SOURCES_AUTO(TEST_SRCS ${SRCS_G})
 file(GLOB_RECURSE HDRS_G "src/*.h")
 POCO_HEADERS_AUTO(TEST_SRCS ${HDRS_G})
 
+if(MSVC)
+	set_source_files_properties(src/VarTest.cpp
+		PROPERTIES COMPILE_FLAGS "/bigobj")
+elseif(MINGW)
+	set_source_files_properties(src/VarTest.cpp
+		PROPERTIES COMPILE_FLAGS "-Wa,-mbig-obj")
+endif()
+
 poco_add_executable(Foundation-testrunner ${TEST_SRCS})
 if(ANDROID)
 	add_test(

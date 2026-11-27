@@ -5882,6 +5882,61 @@ void VarTest::testStructHeterogeneousLookup()
 
 
 template <typename S>
+void VarTest::checkConstructionFromPairs()
+{
+	const S one{{"a", 1}};
+	assertEqual (1, one.size());
+	assertTrue (one["a"] == 1);
+	const S several{{"a", 1}, {"b", 2}};
+	assertEqual (2, several.size());
+	assertTrue (several["b"] == 2);
+
+	// A pair of string literals is also an iterator range, from which the container could be constructed.
+	const S copyInitialized = {{"a", "x"}};
+	assertTrue (copyInitialized["a"] == "x");
+	const S copyInitializedSeveral = {{"a", "x"}, {"b", "y"}};
+	assertEqual (2, copyInitializedSeveral.size());
+	const S parenthesized({{"a", "x"}});
+	assertTrue (parenthesized["a"] == "x");
+	const S parenthesizedSeveral({{"a", "x"}, {"b", "y"}});
+	assertEqual (2, parenthesizedSeveral.size());
+
+	const auto sizeOf = [](const S& s) { return s.size(); };
+	assertEqual (1, sizeOf({{"a", 1}}));
+	assertEqual (2, sizeOf({{"a", 1}, {"b", 2}}));
+
+	const Var var = S{{"a", 1}};
+	assertTrue (var["a"] == 1);
+	const Var varSeveral = S{{"a", 1}, {"b", 2}};
+	assertEqual (2, varSeveral.size());
+
+	const std::string name("a");
+	const S mixed{{name, std::string("x")}, {"b", 2.5}, {"c", S{{"x", 1}}}};
+	assertTrue (mixed["a"] == "x");
+	assertTrue (mixed["b"] == 2.5);
+	assertTrue (mixed["c"]["x"] == 1);
+	const S nested{{"c", S{{"x", 1}}}};
+	assertTrue (nested["c"]["x"] == 1);
+
+	const S duplicate{{"a", 1}, {"a", 2}};
+	assertEqual (1, duplicate.size());
+	assertTrue (duplicate["a"] == 1);
+}
+
+
+void VarTest::testStructFromNameValuePairs()
+{
+	checkConstructionFromPairs<DynamicStruct>();
+	checkConstructionFromPairs<OrderedDynamicStruct>();
+
+	const OrderedDynamicStruct ordered{{"b", 1}, {"a", 2}};
+	assertEqual ("b", ordered.begin()->first);
+	const Struct<int> intKeys{{1, "x"}};
+	assertTrue (intKeys[1] == "x");
+}
+
+
+template <typename S>
 void VarTest::checkInsertMovesValue()
 {
 	S s;
@@ -7230,6 +7285,7 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testStructAtThrowsNamingKey);
 	CppUnit_addTest(pSuite, VarTest, testStructWithoutTransparentLookupInVar);
 	CppUnit_addTest(pSuite, VarTest, testStructHeterogeneousLookup);
+	CppUnit_addTest(pSuite, VarTest, testStructFromNameValuePairs);
 	CppUnit_addTest(pSuite, VarTest, testStructInsertMovesValue);
 	CppUnit_addTest(pSuite, VarTest, testStructTryEmplaceAndInsertOrAssign);
 	CppUnit_addTest(pSuite, VarTest, testStructEraseIf);

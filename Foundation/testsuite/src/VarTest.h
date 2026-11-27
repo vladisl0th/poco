@@ -156,6 +156,7 @@ public:
 	void testStructAtThrowsNamingKey();
 	void testStructWithoutTransparentLookupInVar();
 	void testStructHeterogeneousLookup();
+	void testStructFromNameValuePairs();
 	void testStructInsertMovesValue();
 	void testStructTryEmplaceAndInsertOrAssign();
 	void testStructEraseIf();
@@ -210,6 +211,8 @@ private:
 	void checkAtThrowsNamingKey();
 	template <typename S>
 	void checkHeterogeneousLookup();
+	template <typename S>
+	void checkConstructionFromPairs();
 	template <typename S>
 	void checkInsertMovesValue();
 	template <typename S>
