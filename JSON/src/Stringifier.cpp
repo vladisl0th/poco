@@ -52,10 +52,9 @@ void Stringifier::stringify(const Var& any, std::ostream& out, unsigned int inde
 		auto value = any.convert<std::string>();
 		if ((Poco::icompare(value, "nan") == 0) ||
 			(Poco::icompare(value, "inf") == 0)) value = "null";
-		if (any.type() == typeid(char)) formatString(value, out, options);
-		else out << value;
+		out << value;
 	}
-	else if (any.isString() || any.isDateTime() || any.isDate() || any.isTime())
+	else if (any.isString() || any.type() == typeid(char) || any.isDateTime() || any.isDate() || any.isTime())
 	{
 		auto value = any.convert<std::string>();
 		formatString(value, out, options);

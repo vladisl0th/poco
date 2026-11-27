@@ -117,7 +117,7 @@ template <typename T, typename... Ts>
 	if (typeId != Poco::Impl::TYPE_ID_OTHER)
 	{
 		const std::optional<Number> number = numberWithTypeId<int, long, long long, double, unsigned, unsigned long,
-			unsigned long long, char, signed char, unsigned char, short, unsigned short, float, long double>(pHolder, typeId);
+			unsigned long long, signed char, unsigned char, short, unsigned short, float, long double>(pHolder, typeId);
 		// Every number type of Foundation is listed; a holder of another library may hold a number.
 		if (number.has_value() || typeId <= Poco::Impl::JSON_TYPE_ID_BASE) return number;
 	}
@@ -149,7 +149,8 @@ template <typename T, typename... Ts>
 	if (pHolder == nullptr) return Kind::EMPTY;
 	if (pHolder->isBoolean()) return Kind::BOOLEAN;
 	if (pHolder->isNumeric()) return Kind::NUMBER;
-	if (pHolder->isString()) return Kind::STRING;
+	// The operators treat a char as a one-character string.
+	if (pHolder->isString() || pHolder->type() == typeid(char)) return Kind::STRING;
 	if (pHolder->isDate() || pHolder->isTime()) return Kind::TIME;
 	return Kind::OTHER;
 }
@@ -334,10 +335,10 @@ struct NumberTypes
 
 
 using SignedIntegers = NumberTypes<int, long, long long, short, signed char>;
-using UnsignedIntegers = NumberTypes<unsigned, unsigned long, unsigned long long, unsigned short, unsigned char, char>;
+using UnsignedIntegers = NumberTypes<unsigned, unsigned long, unsigned long long, unsigned short, unsigned char>;
 using FloatingPoints = NumberTypes<double, float>;
 using CategorizedNumbers = NumberTypes<int, long, long long, double, unsigned, unsigned long,
-	unsigned long long, char, signed char, unsigned char, short, unsigned short, float>;
+	unsigned long long, signed char, unsigned char, short, unsigned short, float>;
 	/// The types of SignedIntegers, UnsignedIntegers and FloatingPoints.
 
 
@@ -498,6 +499,7 @@ private:
 	bool consume(char ch);
 	void expect(char ch, const char* what);
 	[[noreturn]] void fail(const char* what) const;
+	[[noreturn]] void failOutOfRange(std::size_t start, const char* range) const;
 
 	std::string_view _json;
 	std::size_t _pos = 0;
@@ -701,6 +703,7 @@ Var JSONParser::parseNumber()
 		if (!skipDigits()) fail("a digit is missing in the exponent");
 	}
 	const std::string_view number = _json.substr(start, _pos - start);
+	// The syntax is checked, so a number that does not convert is out of range.
 	if (isInteger)
 	{
 		const char* pBegin = number.data();
@@ -709,8 +712,11 @@ Var JSONParser::parseNumber()
 		if (Poco::strToInt(pBegin, pEnd, signedValue, NumberParser::NUM_BASE_DEC, 0)) return signedValue;
 		UInt64 unsignedValue = 0;
 		if (Poco::strToInt(pBegin, pEnd, unsignedValue, NumberParser::NUM_BASE_DEC, 0)) return unsignedValue;
+		failOutOfRange(start, "Int64 and UInt64");
 	}
-	return NumberParser::parseFloat(std::string(number));
+	double value = 0;
+	if (!NumberParser::tryParseFloat(std::string(number), value)) failOutOfRange(start, "double");
+	return value;
 }
 
 
@@ -756,6 +762,13 @@ void JSONParser::expect(char ch, const char* what)
 void JSONParser::fail(const char* what) const
 {
 	throw SyntaxException(Poco::format("Not a JSON text: %s at position %z", std::string(what), _pos));
+}
+
+
+void JSONParser::failOutOfRange(std::size_t start, const char* range) const
+{
+	throw RangeException(Poco::format("JSON number %s at position %z is outside the range of %s",
+		std::string(_json.substr(start, _pos - start)), start, std::string(range)));
 }
 
 
@@ -867,11 +880,20 @@ Var Var::calculate(const Var& left, Impl::Operation operation, const Var& right)
 
 	if (pLeft == nullptr || pRight == nullptr)
 		throw InvalidAccessException("Can not calculate with an empty value.");
-	if (operation == Impl::Operation::ADD && pLeft->isString() && pRight->isString())
+	if (operation == Impl::Operation::ADD && kindOf(pLeft) == Kind::STRING && kindOf(pRight) == Kind::STRING)
 		return left.convert<std::string>() + right.convert<std::string>();
 
 	throw InvalidArgumentException(Poco::format("Operator %s is not defined for %s and %s",
 		std::string(symbolOf(operation)), left.typeName(), right.typeName()));
+}
+
+
+Var& Var::assignResult(Impl::Operation operation, const Var& other)
+{
+	Var result = calculate(*this, operation, other);
+	// A string, or a number whose holder cannot take the result, takes the type of the result.
+	if (content()->assignNumber(*result.content())) return *this;
+	return *this = std::move(result);
 }
 
 

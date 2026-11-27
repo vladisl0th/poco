@@ -492,8 +492,8 @@ struct Operand
 
 
 [[nodiscard]] std::vector<Operand> operandsOfEveryType(int number)
-	/// Returns number held in each integer type (char is unsigned) and floating-point type,
-	/// as bool (number != 0) and as its decimal digits in a std::string, and an empty Var.
+	/// Returns the single digit number held in each integer type and floating-point type,
+	/// as bool (number != 0), as its digit in a char and in a std::string, and an empty Var.
 {
 	return {
 		{Var(), OperandKind::EMPTY},
@@ -504,7 +504,7 @@ struct Operand
 		{Var(static_cast<Poco::Int64>(number)), OperandKind::SIGNED},
 		{Var(static_cast<long>(number)), OperandKind::SIGNED},
 		{Var(static_cast<long long>(number)), OperandKind::SIGNED},
-		{Var(static_cast<char>(number)), OperandKind::UNSIGNED},
+		{Var(static_cast<char>('0' + number)), OperandKind::STRING},
 		{Var(static_cast<Poco::UInt8>(number)), OperandKind::UNSIGNED},
 		{Var(static_cast<Poco::UInt16>(number)), OperandKind::UNSIGNED},
 		{Var(static_cast<Poco::UInt32>(number)), OperandKind::UNSIGNED},
@@ -607,6 +607,11 @@ template <typename E, typename F>
 	}
 	return false;
 }
+
+
+template <typename T>
+concept CompoundAssignableFromVar = requires (T& left, const Var& right) { left += right; };
+	/// True if a T is a left operand of += with a Var right operand.
 
 
 Var visitedValue;
@@ -2529,21 +2534,28 @@ void VarTest::testComparisonOperators()
 	assertTrue (any1 >= 0);
 	assertTrue (0 <= any1);
 
+	// A char compares as a one-character string, which follows every number.
 	any1 = 0x31;
+	assertTrue (any1 != '1');
+	assertTrue ('1' != any1);
+	assertTrue (any1 < '1');
+	assertTrue ('1' > any1);
+
+	any1 = '1';
 	assertTrue (any1 == '1');
 	assertTrue ('1' == any1);
+	assertTrue (any1 == "1");
+	assertTrue ("1" == any1);
+	assertTrue (any1 == Var(std::string("1")));
 	assertTrue (any1 <= '1');
 	assertTrue ('1' >= any1);
-	assertTrue (any1 <= '2');
-	assertTrue ('2' >= any1);
 	assertTrue (any1 < '2');
 	assertTrue ('2' > any1);
-	assertTrue (any1 > 0);
+	assertTrue (any1 < "2");
+	assertTrue (any1 >= "1");
+	assertTrue (any1 != 0x31);
+	assertTrue (any1 > 0x31);
 	assertTrue (0 < any1);
-	assertTrue (any1 >= '1');
-	assertTrue ('1' <= any1);
-	assertTrue (any1 >= 0);
-	assertTrue (0 <= any1);
 
 	any1 = "2";
 	assertTrue (any1 != any2);
@@ -5136,9 +5148,6 @@ void VarTest::testCharConvertsAsUnsignedByte()
 	assertTrue (high.convert<unsigned long long>() == 255);
 	assertTrue (high.convert<float>() == 255.0f);
 	assertTrue (high.convert<double>() == 255.0);
-	assertTrue (high.isInteger());
-	assertTrue (!high.isSigned());
-	assertTrue (high.isNumeric());
 	try { (void) high.convert<Poco::Int8>(); fail("must throw"); }
 	catch (RangeException&) {}
 
@@ -5917,10 +5926,31 @@ void VarTest::checkTryEmplaceAndInsertOrAssign()
 	assertEqual (4, s["b"].template extract<CopyCounter>().value());
 	assertEqual (0, CopyCounter::copies());
 
+	const std::string existing("a");
+	result = s.tryEmplace(existing, CopyCounter(5));
+	assertFalse (result.second);
+	assertTrue (result.first->first == "a");
+	assertEqual (3, s["a"].template extract<CopyCounter>().value());
+	result = s.insertOrAssign(existing, CopyCounter(6));
+	assertFalse (result.second);
+	assertTrue (result.first->first == "a");
+	assertEqual (6, s["a"].template extract<CopyCounter>().value());
+	const std::string added("d");
+	result = s.tryEmplace(added, CopyCounter(7));
+	assertTrue (result.second);
+	assertTrue (result.first->first == "d");
+	assertEqual ("d", added);
+	std::string moved("e");
+	result = s.insertOrAssign(std::move(moved), CopyCounter(8));
+	assertTrue (result.second);
+	assertTrue (result.first->first == "e");
+	assertEqual (8, s["e"].template extract<CopyCounter>().value());
+	assertEqual (0, CopyCounter::copies());
+
 	std::string name("c");
 	s[std::move(name)] = 5;
 	assertTrue (s["c"] == 5);
-	assertEqual (3, s.size());
+	assertEqual (5, s.size());
 }
 
 
@@ -6120,7 +6150,7 @@ void VarTest::testOperatorsWithBuiltinOperand()
 	assertTrue (half == 1.5);
 	assertTrue (Var(0.5) + 1 == 1.5);
 
-	assertTrue (throws<InvalidArgumentException>([] { return Var(std::string("abc")) + '!'; }));
+	assertTrue (Var(std::string("abc")) + '!' == "abc!");
 	assertTrue (Var(std::string("abc")) + "!" == "abc!");
 	assertTrue ("x" + Var(std::string("y")) == "xy");
 	assertTrue (std::string("x") + Var(std::string("y")) == "xy");
@@ -6171,10 +6201,8 @@ void VarTest::testArithmeticOfMixedVars()
 	assertTrue (difference == -2);
 
 	assertTrue (throws<InvalidArgumentException>([] { return Var(true) + Var(true); }));
-	const Var letter = Var('a') - Var(100);
-	assertTrue (letter.type() == typeid(Poco::Int64));
-	assertTrue (letter == -3);
-	assertTrue (throws<RangeException>([] { return Var('a') - Var(static_cast<Poco::UInt8>(100)); }));
+	assertTrue (throws<InvalidArgumentException>([] { return Var('a') - Var(100); }));
+	assertTrue (throws<RangeException>([] { return Var(Poco::UInt8(97)) - Var(Poco::UInt8(100)); }));
 	assertTrue (throws<InvalidArgumentException>([] { return Var(1) + Var(std::string("2")); }));
 
 	const Var longDouble = Var(1.5L) + 1;
@@ -6262,25 +6290,41 @@ void VarTest::testIncrementAndDecrement()
 {
 	Var big = Poco::Int64(3000000000);
 	++big;
+	assertTrue (big.type() == typeid(Poco::Int64));
 	assertTrue (big == Poco::Int64(3000000001));
 
 	Var number = 5;
 	const Var previous = number++;
 	assertTrue (previous.type() == typeid(int));
 	assertTrue (previous == 5);
-	assertTrue (number.type() == typeid(Poco::Int64));
+	assertTrue (number.type() == typeid(int));
 	assertTrue (number == 6);
 	assertTrue (--number == 5);
+	assertTrue (number.type() == typeid(int));
 
-	Var byte = Poco::UInt8(255);
+	// The type held is kept, so its limits are the limits of the increment and the decrement.
+	Var byte = Poco::UInt8(254);
 	++byte;
-	assertTrue (byte.type() == typeid(Poco::UInt64));
-	assertTrue (byte == 256);
+	assertTrue (byte.type() == typeid(Poco::UInt8));
+	assertTrue (byte == 255);
+	assertTrue (throws<RangeException>([&byte] { return ++byte; }));
+	assertTrue (byte.type() == typeid(Poco::UInt8));
+	assertTrue (byte == 255);
+	Var lowest = Poco::Int8(-128);
+	assertTrue (throws<RangeException>([&lowest] { return lowest--; }));
+	assertTrue (lowest.type() == typeid(Poco::Int8));
+	assertTrue (lowest == -128);
+	Var aboveSigned = Poco::UInt64(1) << 63;
+	++aboveSigned;
+	assertTrue (aboveSigned.type() == typeid(Poco::UInt64));
+	assertTrue (aboveSigned == (Poco::UInt64(1) << 63) + 1);
 
 	Var letter = 'a';
-	--letter;
-	assertTrue (letter.type() == typeid(Poco::UInt64));
-	assertTrue (letter == 96);
+	assertTrue (throws<InvalidArgumentException>([&letter] { return --letter; }));
+	assertTrue (letter == 'a');
+	Var fraction = 1.5;
+	assertTrue (throws<InvalidArgumentException>([&fraction] { return ++fraction; }));
+	assertTrue (fraction == 1.5);
 
 	Var top = std::numeric_limits<Poco::Int64>::max();
 	assertTrue (throws<RangeException>([&top] { return ++top; }));
@@ -6362,9 +6406,10 @@ void VarTest::testSortMixedValues()
 		Var(Poco::Int64(9007199254740993)), Var(Timestamp(0)), Var('a'), Var(-INF), Var(std::string()), Var(),
 		Var(-0.0), Var(0), Var(0.0), Var(1.5L)};
 	const std::vector<Var> expected{Var(), Var(), Var(false), Var(true), Var(-INF), Var(-1), Var(0), Var(0), Var(0),
-		Var(1.5), Var(2.5), Var(3), Var(97), Var(9007199254740992.0), Var(9007199254740992.0),
+		Var(1.5), Var(2.5), Var(3), Var(9007199254740992.0), Var(9007199254740992.0),
 		Var(Poco::Int64(9007199254740993)), Var(INF), Var(NAN_VALUE), Var(NAN_VALUE), Var(std::string()),
-		Var(std::string("10")), Var(std::string("b")), Var(Timestamp(0)), Var(DateTime(2026, 1, 2)), Var(uuid)};
+		Var(std::string("10")), Var(std::string("a")), Var(std::string("b")), Var(Timestamp(0)), Var(DateTime(2026, 1, 2)),
+		Var(uuid)};
 
 	std::sort(values.begin(), values.end());
 	assertTrue (std::is_sorted(values.begin(), values.end()));
@@ -6526,12 +6571,16 @@ void VarTest::testJSONParseNumbers()
 	const Var aboveSigned = Var::parse("9223372036854775808");
 	assertTrue (aboveSigned.type() == typeid(Poco::UInt64));
 	assertTrue (aboveSigned == Poco::UInt64(9223372036854775808ULL));
-	const Var aboveUnsigned = Var::parse("18446744073709551616");
-	assertTrue (aboveUnsigned.type() == typeid(double));
-	assertTrue (aboveUnsigned == 18446744073709551616.0);
-	const Var belowSigned = Var::parse("-9223372036854775809");
-	assertTrue (belowSigned.type() == typeid(double));
-	assertTrue (throws<SyntaxException>([] { return Var::parse("1e400"); }));
+	const std::string outOfRange[] = { "18446744073709551616", "-9223372036854775809", "[100000000000000000000000]",
+		"1e400", "-1e400", "1.8e308", "{\"a\":-2E+999}" };
+	for (const std::string& json: outOfRange)
+	{
+		if (!throws<RangeException>([&json] { return Var::parse(json); }))
+			failmsg("number out of range - must throw RangeException: " + json);
+	}
+	const Var underflow = Var::parse("1e-400");
+	assertTrue (underflow.type() == typeid(double));
+	assertTrue (underflow == 0.0);
 }
 
 
@@ -6775,6 +6824,164 @@ void VarTest::testCompareWithEnumerator()
 }
 
 
+void VarTest::testCharIsACharacterInOperators()
+{
+	const Var letter('a');
+	assertTrue (!letter.isNumeric());
+	assertTrue (!letter.isInteger());
+	assertTrue (!letter.isSigned());
+	assertTrue (!letter.isString());
+	assertTrue (letter.convert<int>() == 97);
+	assertTrue (letter.convert<std::string>() == "a");
+
+	const Var appended = Var(std::string("abc")) + '!';
+	assertTrue (appended.type() == typeid(std::string));
+	assertTrue (appended == "abc!");
+	const Var letters = Var('a') + Var('b');
+	assertTrue (letters.type() == typeid(std::string));
+	assertTrue (letters == std::string("ab"));
+	assertTrue (Var('a') + "bc" == "abc");
+	assertTrue ("x" + Var('a') == "xa");
+	assertTrue ('x' + Var(std::string("a")) == "xa");
+
+	assertTrue (letter == 'a');
+	assertTrue (letter == "a");
+	assertTrue (letter == Var(std::string("a")));
+	assertTrue (Var(std::string("a")) == 'a');
+	assertTrue (letter != 97);
+	assertTrue (Var(97) != letter);
+	assertTrue (Var(100) < letter);
+	assertTrue (Var('a') < Var('b'));
+	assertTrue (Var('a') < "b");
+	// The bytes order as unsigned on every platform, as in std::string.
+	assertTrue (Var('\xff') > Var('a'));
+	assertTrue (Var('\xff') > 'a');
+	assertTrue (Var(std::string("\xff")) > 'a');
+
+	assertTrue (throws<InvalidArgumentException>([] { return Var('a') + 1; }));
+	assertTrue (throws<InvalidArgumentException>([] { return Var('a') - Var(100); }));
+	assertTrue (throws<InvalidArgumentException>([] { return Var(1) * 'a'; }));
+	Var increment('a');
+	assertTrue (throws<InvalidArgumentException>([&increment] { return ++increment; }));
+	assertTrue (!CompoundAssignableFromVar<char>);
+	assertTrue (CompoundAssignableFromVar<signed char>);
+	assertTrue (CompoundAssignableFromVar<unsigned char>);
+
+	assertEqual ("\"a\"", Var::toString(letter));
+	assertEqual ("\"\\\"\"", Var::toString(Var('"')));
+	assertEqual ("[ \"a\" ]", Var::toString(std::vector<Var>{letter}));
+}
+
+
+void VarTest::testCompoundAssignmentKeepsType()
+{
+	Var number = 5;
+	number += 2;
+	assertTrue (number.type() == typeid(int));
+	assertTrue (number == 7);
+	number *= Var(Poco::UInt64(3));
+	assertTrue (number.type() == typeid(int));
+	assertTrue (number == 21);
+	number -= 2.5;
+	assertTrue (number.type() == typeid(int));
+	assertTrue (number == 18);
+	number /= 4;
+	assertTrue (number == 4);
+	number %= 3;
+	assertTrue (number.type() == typeid(int));
+	assertTrue (number == 1);
+	assertTrue ((Var(5) + 2).type() == typeid(Poco::Int64));
+
+	Var small = Poco::Int8(100);
+	assertTrue (throws<RangeException>([&small] { return small += 100; }));
+	assertTrue (small.type() == typeid(Poco::Int8));
+	assertTrue (small == 100);
+	Var unsignedSmall = Poco::UInt16(3);
+	assertTrue (throws<RangeException>([&unsignedSmall] { return unsignedSmall -= 5; }));
+	assertTrue (unsignedSmall.type() == typeid(Poco::UInt16));
+	assertTrue (unsignedSmall == 3);
+	Var negative = -7;
+	negative /= 2.0;
+	assertTrue (negative.type() == typeid(int));
+	assertTrue (negative == -3);
+
+	Var single = 1.5f;
+	single += 1;
+	assertTrue (single.type() == typeid(float));
+	assertTrue (single == 2.5f);
+	assertTrue (throws<RangeException>([&single] { return single *= 1e300; }));
+	assertTrue (single.type() == typeid(float));
+	assertTrue (single == 2.5f);
+	Var real = 1.0;
+	real += 1.5L;
+	assertTrue (real.type() == typeid(double));
+	assertTrue (real == 2.5);
+	Var extended = 1.5L;
+	extended += 1;
+	assertTrue (extended.type() == typeid(long double));
+	assertTrue (extended == 2.5L);
+
+	// An enumeration keeps its type; the range is the range of its underlying type.
+	enum class Level: Poco::Int8
+	{
+		LOW = 1,
+		HIGH = 127
+	};
+	Var level = Level::LOW;
+	level += 1;
+	assertTrue (level.type() == typeid(Level));
+	assertTrue (level.extract<Level>() == static_cast<Level>(2));
+	++level;
+	assertTrue (level.type() == typeid(Level));
+	assertTrue (level.extract<Level>() == static_cast<Level>(3));
+	level *= 2.5;
+	assertTrue (level.extract<Level>() == static_cast<Level>(7));
+	Var top = Level::HIGH;
+	assertTrue (throws<RangeException>([&top] { return ++top; }));
+	assertTrue (throws<RangeException>([&top] { return top -= 300; }));
+	assertTrue (top.type() == typeid(Level));
+	assertTrue (top.extract<Level>() == Level::HIGH);
+
+	Var text = std::string("ab");
+	text += "c";
+	assertTrue (text.type() == typeid(std::string));
+	assertTrue (text == "abc");
+	text += '!';
+	assertTrue (text == "abc!");
+	assertTrue (throws<InvalidArgumentException>([&text] { return text -= "c"; }));
+	assertTrue (throws<InvalidArgumentException>([&text] { return text += 1; }));
+	assertTrue (text == "abc!");
+	Var letter = 'a';
+	letter += 'b';
+	assertTrue (letter.type() == typeid(std::string));
+	assertTrue (letter == "ab");
+
+	Var empty;
+	assertTrue (throws<InvalidAccessException>([&empty] { return empty += 1; }));
+	assertTrue (empty.isEmpty());
+}
+
+
+void VarTest::testStructKeyAndValueViews()
+{
+	DynamicStruct sorted;
+	sorted.insert("b", 2);
+	sorted.insert("a", 1);
+	assertTrue (std::ranges::equal(std::views::keys(sorted), std::vector<std::string>{"a", "b"}));
+	assertTrue (std::ranges::equal(std::views::values(sorted), std::vector<Var>{1, 2}));
+	const DynamicStruct& constSorted = sorted;
+	assertTrue (std::ranges::equal(std::views::keys(constSorted), std::vector<std::string>{"a", "b"}));
+
+	OrderedDynamicStruct ordered;
+	ordered.insert("b", 2);
+	ordered.insert("a", 1);
+	assertTrue (std::ranges::equal(std::views::keys(ordered), std::vector<std::string>{"b", "a"}));
+	assertTrue (std::ranges::equal(std::views::values(ordered), std::vector<Var>{2, 1}));
+	const OrderedDynamicStruct& constOrdered = ordered;
+	assertTrue (std::ranges::equal(std::views::values(constOrdered), std::vector<Var>{2, 1}));
+}
+
+
 void VarTest::setUp()
 {
 }
@@ -6947,6 +7154,9 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testVisitorRejectsNullHandler);
 	CppUnit_addTest(pSuite, VarTest, testIteratorMoveByLowestDifference);
 	CppUnit_addTest(pSuite, VarTest, testCompareWithEnumerator);
+	CppUnit_addTest(pSuite, VarTest, testCharIsACharacterInOperators);
+	CppUnit_addTest(pSuite, VarTest, testCompoundAssignmentKeepsType);
+	CppUnit_addTest(pSuite, VarTest, testStructKeyAndValueViews);
 
 	return pSuite;
 }

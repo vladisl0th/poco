@@ -97,10 +97,11 @@ concept VarLeftOperand = (std::is_arithmetic_v<T> || StringOperand<T>) && VarOpe
 
 
 template <typename T>
-concept VarAssignmentTarget = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> &&
-	requires (const VarHolder& holder, T& value) { holder.convert(value); };
+concept VarAssignmentTarget = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> && !std::is_same_v<T, char> &&
+	ConversionTarget<T>;
 	/// The built-in type of the left operand of a compound assignment operator
-	/// with a Var right operand: an arithmetic type other than bool to which a Var converts.
+	/// with a Var right operand: an arithmetic type other than bool and char,
+	/// which are not numbers, to which a Var converts.
 
 
 template <typename T>
@@ -152,8 +153,9 @@ class Foundation_API Var
 	/// where they differ in size (provided internal actual value fits in float min/max range), is allowed.
 	/// An integer converts to a floating-point type only if the result is exact; otherwise a RangeException is thrown.
 	///
-	/// A char converts as an unsigned byte (0 to 255) on every platform. A bool is not numeric: isInteger(),
-	/// isSigned() and isNumeric() are false for it, while it converts to the numbers 0 and 1.
+	/// A char converts as an unsigned byte (0 to 255) on every platform; the operators treat it as a
+	/// one-character string. A bool and a char are not numeric: isInteger(), isSigned() and isNumeric()
+	/// are false for them, while they convert to numbers.
 	///
 	/// String truncation is allowed -- it is possible to convert between string and character when string length is
 	/// greater than 1. An empty string gets converted to the char '\0', a non-empty string is truncated to the first character.
@@ -176,18 +178,24 @@ class Foundation_API Var
 	/// Arithmetic:
 	///
 	/// 	- two numbers are computed in long double if either holds a long double, otherwise in double
-	/// 	  if either holds a floating-point value, otherwise in UInt64 if both are unsigned (a char is
-	/// 	  an unsigned byte) and in Int64 otherwise; the result holds that type
+	/// 	  if either holds a floating-point value, otherwise in UInt64 if both are unsigned and in Int64
+	/// 	  otherwise; the result holds that type
 	///
 	/// 	- integer arithmetic is checked: a result or an operand that does not fit into the type of the
 	/// 	  computation throws a RangeException, and division or modulo by zero throws an
 	/// 	  InvalidArgumentException; floating-point arithmetic follows IEEE 754, '%' is std::fmod()
 	///
-	/// 	- two strings can be added, which concatenates them; a string is not parsed as a number
+	/// 	- two strings can be added, which concatenates them into a std::string; a string is not parsed
+	/// 	  as a number
 	///
-	/// 	- prefix and postfix increment (++) and decrement (--) add or subtract 1 of the signedness of
-	/// 	  the integer held, and throw an InvalidArgumentException for any other value, an
-	/// 	  InvalidAccessException for an empty Var
+	/// 	- a compound assignment ('+=' and the others) stores the result in the type held, an
+	/// 	  enumeration through its underlying type, converted as convert() does (a floating-point value
+	/// 	  is truncated to an integer type), and throws a RangeException if it does not fit; a
+	/// 	  concatenation stores a std::string
+	///
+	/// 	- prefix and postfix increment (++) and decrement (--) add or subtract 1 in the integer type
+	/// 	  held and throw a RangeException at its limit, an InvalidArgumentException for any other
+	/// 	  value, an InvalidAccessException for an empty Var
 	///
 	/// 	- any other pair of operands, a bool among them, throws an InvalidArgumentException,
 	/// 	  an empty Var an InvalidAccessException
@@ -472,7 +480,8 @@ public:
 	}
 
 	Var& operator += (const Var& other);
-		/// Assigns *this + other to this Var. If it throws, this Var is unchanged.
+		/// Assigns *this + other, in the type held (see the class documentation), to this Var.
+		/// If it throws, this Var is unchanged.
 
 	template <Impl::VarOperand T>
 	Var& operator += (const T& other)
@@ -482,7 +491,8 @@ public:
 	}
 
 	Var& operator -= (const Var& other);
-		/// Assigns *this - other to this Var. If it throws, this Var is unchanged.
+		/// Assigns *this - other, in the type held (see the class documentation), to this Var.
+		/// If it throws, this Var is unchanged.
 
 	template <Impl::VarOperand T>
 	Var& operator -= (const T& other)
@@ -492,7 +502,8 @@ public:
 	}
 
 	Var& operator *= (const Var& other);
-		/// Assigns *this * other to this Var. If it throws, this Var is unchanged.
+		/// Assigns *this * other, in the type held (see the class documentation), to this Var.
+		/// If it throws, this Var is unchanged.
 
 	template <Impl::VarOperand T>
 	Var& operator *= (const T& other)
@@ -502,7 +513,8 @@ public:
 	}
 
 	Var& operator /= (const Var& other);
-		/// Assigns *this / other to this Var. If it throws, this Var is unchanged.
+		/// Assigns *this / other, in the type held (see the class documentation), to this Var.
+		/// If it throws, this Var is unchanged.
 
 	template <Impl::VarOperand T>
 	Var& operator /= (const T& other)
@@ -512,7 +524,8 @@ public:
 	}
 
 	Var& operator %= (const Var& other);
-		/// Assigns *this % other to this Var. If it throws, this Var is unchanged.
+		/// Assigns *this % other, in the type held (see the class documentation), to this Var.
+		/// If it throws, this Var is unchanged.
 
 	template <Impl::VarOperand T>
 	Var& operator %= (const T& other)
@@ -522,16 +535,16 @@ public:
 	}
 
 	Var& operator ++ ();
-		/// Adds 1 to the integer held. If it throws, this Var is unchanged.
+		/// Adds 1 to the integer held, in its type. If it throws, this Var is unchanged.
 
 	Var operator ++ (int);
-		/// Adds 1 to the integer held and returns the previous value.
+		/// Adds 1 to the integer held, in its type, and returns the previous value.
 
 	Var& operator -- ();
-		/// Subtracts 1 from the integer held. If it throws, this Var is unchanged.
+		/// Subtracts 1 from the integer held, in its type. If it throws, this Var is unchanged.
 
 	Var operator -- (int);
-		/// Subtracts 1 from the integer held and returns the previous value.
+		/// Subtracts 1 from the integer held, in its type, and returns the previous value.
 
 	[[nodiscard]] bool operator == (const Var& other) const;
 		/// Returns true if the values are equivalent in the order of operator <=>.
@@ -566,7 +579,7 @@ public:
 	[[nodiscard]] std::partial_ordering operator <=> (const T& other) const
 		/// Returns *this <=> Var(other); also used for other <=> *this.
 	{
-		// A char orders as an unsigned byte, which char itself does not on every platform.
+		// A char orders as a one-character string, by unsigned bytes, which char itself does not on every platform.
 		if constexpr (std::is_floating_point_v<T>)
 		{
 			if (const VarHolderImpl<T>* pHolder = holderOf<T>(); pHolder != nullptr)
@@ -701,15 +714,16 @@ public:
 		/// Parses a JSON text (RFC 8259) and returns its value: an object as a
 		/// DynamicStruct, an array as a std::vector<Var>, a string as a std::string,
 		/// true and false as bool and null as an empty Var. An integer is an Int64,
-		/// outside the range of Int64 a UInt64 if it fits, otherwise a double; a number
-		/// with a fraction or an exponent is a double. Escape sequences, \uXXXX with
+		/// outside the range of Int64 a UInt64; a number with a fraction or an exponent
+		/// is a double, 0 if it is too small for a double. Escape sequences, \uXXXX with
 		/// surrogate pairs among them, are decoded to UTF-8. The bytes of a string
 		/// are taken as they are, without a check that they are valid UTF-8. Of
 		/// members with the same name, the first one is kept.
 		///
 		/// Throws a SyntaxException if json is not a JSON text, if an escape sequence
-		/// is an unpaired surrogate, if objects and arrays are nested deeper than
-		/// 128 levels or if a number is outside the range of double.
+		/// is an unpaired surrogate or if objects and arrays are nested deeper than
+		/// 128 levels; a RangeException if an integer is outside the ranges of Int64
+		/// and UInt64 or a number is outside the range of double.
 
 	[[nodiscard]] static std::string toString(const Var& var);
 		/// Converts the Var to a string in JSON format, which differs from convert<std::string>()
@@ -725,6 +739,9 @@ private:
 
 	[[nodiscard]] static Var calculate(const Var& left, Impl::Operation operation, const Var& right);
 		/// Implements the arithmetic operators.
+
+	Var& assignResult(Impl::Operation operation, const Var& other);
+		/// Implements the compound assignment operators.
 
 	template <typename T>
 	[[nodiscard]] bool equalsOperand(const T& other) const
@@ -983,31 +1000,31 @@ inline Var Var::operator % (const Var& other) const
 
 inline Var& Var::operator += (const Var& other)
 {
-	return *this = *this + other;
+	return assignResult(Impl::Operation::ADD, other);
 }
 
 
 inline Var& Var::operator -= (const Var& other)
 {
-	return *this = *this - other;
+	return assignResult(Impl::Operation::SUBTRACT, other);
 }
 
 
 inline Var& Var::operator *= (const Var& other)
 {
-	return *this = *this * other;
+	return assignResult(Impl::Operation::MULTIPLY, other);
 }
 
 
 inline Var& Var::operator /= (const Var& other)
 {
-	return *this = *this / other;
+	return assignResult(Impl::Operation::DIVIDE, other);
 }
 
 
 inline Var& Var::operator %= (const Var& other)
 {
-	return *this = *this % other;
+	return assignResult(Impl::Operation::MODULO, other);
 }
 
 

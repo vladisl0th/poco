@@ -193,6 +193,9 @@ public:
 	void testVisitorRejectsNullHandler();
 	void testIteratorMoveByLowestDifference();
 	void testCompareWithEnumerator();
+	void testCharIsACharacterInOperators();
+	void testCompoundAssignmentKeepsType();
+	void testStructKeyAndValueViews();
 
 	void setUp();
 	void tearDown();

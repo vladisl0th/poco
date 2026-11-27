@@ -251,20 +251,37 @@ public:
 	}
 
 	template <typename... Args>
-	inline InsRetVal tryEmplace(K key, Args&&... args)
+	inline InsRetVal tryEmplace(const K& key, Args&&... args)
 		/// Inserts a member with the given name whose Var is constructed
 		/// from args, if the Struct has no member with that name.
 		/// Returns the iterator to the member with the name and true
-		/// if it was inserted; args are not used if it was not.
+		/// if it was inserted; args are not used and the name is not copied if it was not.
+	{
+		return _data.try_emplace(key, std::forward<Args>(args)...);
+	}
+
+	template <typename... Args>
+	inline InsRetVal tryEmplace(K&& key, Args&&... args)
+		/// Like tryEmplace(const K&, Args&&...), but moves the name
+		/// into the Struct if the member is inserted.
 	{
 		return _data.try_emplace(std::move(key), std::forward<Args>(args)...);
 	}
 
 	template <typename T>
-	inline InsRetVal insertOrAssign(K key, T&& value)
+	inline InsRetVal insertOrAssign(const K& key, T&& value)
 		/// Inserts a member with the given name and value, or assigns
-		/// the value to the existing member with that name.
+		/// the value to the existing member with that name, whose name
+		/// is not copied then.
 		/// Returns the iterator to the member and true if it was inserted.
+	{
+		return _data.insert_or_assign(key, std::forward<T>(value));
+	}
+
+	template <typename T>
+	inline InsRetVal insertOrAssign(K&& key, T&& value)
+		/// Like insertOrAssign(const K&, T&&), but moves the name
+		/// into the Struct if the member is inserted.
 	{
 		return _data.insert_or_assign(std::move(key), std::forward<T>(value));
 	}

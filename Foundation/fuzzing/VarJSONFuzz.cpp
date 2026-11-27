@@ -48,6 +48,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
 	{
 		return 0;
 	}
+	catch (const Poco::RangeException&)
+	{
+		return 0;
+	}
 
 	// Any exception of the second parse is a finding as well.
 	const std::string json = Var::toString(value);

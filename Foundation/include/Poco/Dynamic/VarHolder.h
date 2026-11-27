@@ -562,6 +562,16 @@ public:
 		/// change otherwise. The default implementation returns false.
 		/// Requires that source holds the same value type as this VarHolder.
 
+	virtual bool assignNumber(const VarHolder& number);
+		/// Replaces the held number with the number held by number, converted
+		/// to the type held as convert() converts it, and returns true. Returns
+		/// false without a change if this VarHolder holds no number or cannot
+		/// convert to its type. The default implementation returns false.
+		/// Requires that number holds an Int64, a UInt64, a double or a long double.
+		///
+		/// Throws a RangeException if the number does not fit; the held
+		/// number is unchanged then.
+
 	[[nodiscard]] virtual const std::type_info& type() const = 0;
 		/// Implementation must return the type information
 		/// (typeid) for the stored content.
@@ -825,6 +835,12 @@ inline VarHolder* VarHolder::moveTo(Placeholder<VarHolder>* pVarHolder) noexcept
 
 
 inline bool VarHolder::assignFrom(const VarHolder& /*source*/)
+{
+	return false;
+}
+
+
+inline bool VarHolder::assignNumber(const VarHolder& /*number*/)
 {
 	return false;
 }
@@ -1199,6 +1215,17 @@ private:
 };
 
 
+namespace Impl {
+
+
+template <typename T>
+concept ConversionTarget = requires (const VarHolder& holder, T& value) { holder.convert(value); };
+	/// A type to which VarHolder::convert() converts.
+
+
+} // namespace Impl
+
+
 template <Impl::NumericValue T>
 class VarHolderImpl<T>: public VarHolder
 	/// The VarHolder for the arithmetic types other than bool and the character types.
@@ -1382,6 +1409,22 @@ public:
 		return moveHolder(pVarHolder, _val);
 	}
 
+	bool assignNumber(const VarHolder& number) override
+	{
+		// There is no convert(long double&); arithmetic with a long double gives a long double anyway.
+		if constexpr (Impl::ConversionTarget<T>)
+		{
+			T value = 0;
+			number.convert(value);
+			_val = value;
+			return true;
+		}
+		else
+		{
+			return false;
+		}
+	}
+
 	[[nodiscard]] const T& value() const
 	{
 		return _val;
@@ -1543,6 +1586,14 @@ public:
 	VarHolder* moveTo(Placeholder<VarHolder>* pVarHolder) noexcept override
 	{
 		return moveHolder(pVarHolder, _val);
+	}
+
+	bool assignNumber(const VarHolder& number) override
+	{
+		std::underlying_type_t<T> value = 0;
+		number.convert(value);
+		_val = static_cast<T>(value);
+		return true;
 	}
 
 	[[nodiscard]] const T& value() const
@@ -1871,19 +1922,20 @@ public:
 		return false;
 	}
 
+	// A char is a character, not a number, though it converts to numbers.
 	bool isInteger() const override
 	{
-		return Impl::isIntegerType<char>();
+		return false;
 	}
 
 	bool isSigned() const override
 	{
-		return Impl::isSignedType<char>();
+		return false;
 	}
 
 	bool isNumeric() const override
 	{
-		return Impl::isNumericType<char>();
+		return false;
 	}
 
 	bool isBoolean() const override
