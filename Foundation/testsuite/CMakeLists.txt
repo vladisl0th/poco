@@ -25,11 +25,18 @@ POCO_SOURCES_AUTO(TEST_SRCS ${SRCS_G})
 file(GLOB_RECURSE HDRS_G "src/*.h")
 POCO_HEADERS_AUTO(TEST_SRCS ${HDRS_G})
 
+set(VAR_TEST_SRCS
+	src/VarTest.cpp
+	src/VarConversionTest.cpp
+	src/VarOperatorTest.cpp
+	src/VarContainerTest.cpp
+	src/VarJSONTest.cpp
+)
 if(MSVC)
-	set_source_files_properties(src/VarTest.cpp
+	set_source_files_properties(${VAR_TEST_SRCS}
 		PROPERTIES COMPILE_FLAGS "/bigobj")
 elseif(MINGW)
-	set_source_files_properties(src/VarTest.cpp
+	set_source_files_properties(${VAR_TEST_SRCS}
 		PROPERTIES COMPILE_FLAGS "-Wa,-mbig-obj")
 endif()
 

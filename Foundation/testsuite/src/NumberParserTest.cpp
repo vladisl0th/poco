@@ -606,7 +606,8 @@ void NumberParserTest::testFloatSignAndRange()
 void NumberParserTest::testFloatRangeIgnoresLocale()
 {
 #ifndef POCO_NO_FPENVIRONMENT
-	const NumericLocale locale({"de_DE.UTF-8", "en_DK.UTF-8", "fr_FR.UTF-8", "de_DE.utf8", "en_DK.utf8"});
+	// The names with a hyphen are the Windows names.
+	const NumericLocale locale({"de_DE.UTF-8", "en_DK.UTF-8", "fr_FR.UTF-8", "de_DE.utf8", "en_DK.utf8", "de-DE", "fr-FR"});
 	if (!locale.isSet() || std::string(std::localeconv()->decimal_point) != ",")
 	{
 		warnmsg("no locale with a decimal comma is available, skipping test");
