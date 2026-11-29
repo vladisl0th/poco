@@ -249,6 +249,7 @@ private:
 	{
 	public:
 		using DestroysOnlyValue = Holder;
+		using ConstructsOnlyValue = Holder; /// The constructors do nothing but copy or move the value.
 
 		Holder(const ValueType & value) : _held(value)
 		{

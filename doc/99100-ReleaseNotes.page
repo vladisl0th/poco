@@ -289,6 +289,8 @@ to write instead.
     - A <*VarHolder*> specialization outside POCO returns false from <*isArray()*> unless it
       overrides it, and overrides <*size()*>, <*at()*> and <*element()*> if it holds a container
       of <*Var*>. <*VarHolder*> has new virtual functions: recompile code that derives from it.
+      A holder is stored locally only if it overrides <*moveTo()*> as <*noexcept*> or its
+      constructor from the value is <*noexcept*>.
     - The headers of <*Any*>, <*Var*>, their holders and the JSON and Data value types include
       fewer other headers: <*Poco/Format.h*>, <*Poco/String.h*>, <*Poco/NumberFormatter.h*>,
       <*Poco/DateTimeFormatter.h*>, <*Poco/DateTimeParser.h*>, <*Poco/UnicodeConverter.h*>,

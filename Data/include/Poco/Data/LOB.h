@@ -262,7 +262,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(Poco::Data::BLOB&& val): _val(std::move(val))
+	explicit VarHolderImpl(Poco::Data::BLOB&& val) noexcept(std::is_nothrow_move_constructible_v<Poco::Data::BLOB>): _val(std::move(val))
 	{
 	}
 
@@ -307,7 +307,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(Poco::Data::CLOB&& val): _val(std::move(val))
+	explicit VarHolderImpl(Poco::Data::CLOB&& val) noexcept(std::is_nothrow_move_constructible_v<Poco::Data::CLOB>): _val(std::move(val))
 	{
 	}
 

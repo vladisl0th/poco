@@ -58,7 +58,7 @@ Array::Array(const Array& copy):
 Array::Array(Array&& other) noexcept:
 	_values(std::move(other._values)),
 	_pArray(std::move(other._pArray)),
-	_modified(other._modified),
+	_modified(other._modified.load(std::memory_order_relaxed)),
 	_escapeUnicode(other._escapeUnicode),
 	_lowercaseHex(other._lowercaseHex)
 {
@@ -71,7 +71,7 @@ Array& Array::operator = (const Array& other)
 	{
 		_values = other._values;
 		_pArray = nullptr;
-		_modified = true;
+		_modified.store(true, std::memory_order_relaxed);
 		_escapeUnicode = other._escapeUnicode;
 		_lowercaseHex = other._lowercaseHex;
 	}
@@ -83,7 +83,7 @@ Array& Array::operator = (Array&& other) noexcept
 {
 	_values = std::move(other._values);
 	_pArray = std::move(other._pArray);
-	_modified = other._modified;
+	_modified.store(other._modified.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	_escapeUnicode = other._escapeUnicode;
 	_lowercaseHex = other._lowercaseHex;
 
@@ -223,7 +223,7 @@ Array::operator const Poco::Dynamic::Array& () const
 	{
 		resetDynArray();
 	}
-	else if (_modified)
+	else if (_modified.load(std::memory_order_relaxed))
 	{
 		auto it = _values.begin();
 		const auto end = _values.end();
@@ -244,7 +244,7 @@ Array::operator const Poco::Dynamic::Array& () const
 				_pArray->insert(_pArray->end(), *it);
 			}
 		}
-		_modified = false;
+		_modified.store(false, std::memory_order_relaxed);
 	}
 
 	return *_pArray;

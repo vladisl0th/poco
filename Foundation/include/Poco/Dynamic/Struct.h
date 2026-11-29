@@ -76,6 +76,73 @@ inline constexpr bool FIND_BEFORE_TRY_EMPLACE<std::map<A...>> = true;
 #endif
 
 
+class MemberName
+	/// The name parameter of the lookup functions of a Struct whose container
+	/// finds std::string keys by std::string_view (see Struct::LookupKey).
+	/// It converts implicitly from a string, which it views, and from a type
+	/// that converts only to std::string, such as a Var.
+{
+public:
+	template <typename N> requires std::is_convertible_v<const N&, std::string_view>
+	MemberName(const N& name) noexcept;
+		/// Creates the MemberName viewing name.
+
+	template <typename N> requires (!std::is_convertible_v<const N&, std::string_view> && std::is_convertible_v<const N&, std::string>)
+	MemberName(const N& name, std::string&& storage = std::string());
+		/// Creates the MemberName viewing the conversion of name to std::string,
+		/// which is stored in storage.
+
+	MemberName(const Var& name, std::string&& storage = std::string());
+		/// Creates the MemberName viewing the conversion of name to std::string,
+		/// which is stored in storage. Not a template, so that it is preferred
+		/// over the conversion operator template of Var.
+
+	MemberName() = delete;
+	MemberName(const MemberName& other) = default;
+	MemberName(MemberName&& other) noexcept = default;
+	~MemberName() = default;
+	MemberName& operator = (const MemberName& other) = default;
+	MemberName& operator = (MemberName&& other) noexcept = default;
+
+	[[nodiscard]] std::string_view view() const noexcept;
+		/// Returns the name.
+
+private:
+	std::string_view _view;
+};
+
+
+//
+// inlines
+//
+template <typename N> requires std::is_convertible_v<const N&, std::string_view>
+inline MemberName::MemberName(const N& name) noexcept:
+	_view(name)
+{
+}
+
+
+template <typename N> requires (!std::is_convertible_v<const N&, std::string_view> && std::is_convertible_v<const N&, std::string>)
+inline MemberName::MemberName(const N& name, std::string&& storage):
+	// The default argument lives until the end of the full-expression of the lookup call.
+	_view(storage = static_cast<std::string>(name))
+{
+}
+
+
+inline MemberName::MemberName(const Var& name, std::string&& storage):
+	// The default argument lives until the end of the full-expression of the lookup call.
+	_view(storage = name.convert<std::string>())
+{
+}
+
+
+inline std::string_view MemberName::view() const noexcept
+{
+	return _view;
+}
+
+
 } // namespace Impl
 
 
@@ -112,9 +179,9 @@ public:
 	using InsRetVal = typename std::pair<typename Struct<K, M, S>::Iterator, bool>;
 	using Ptr = typename Poco::SharedPtr<Struct<K, M, S>>;
 	using LookupKey = std::conditional_t<std::is_same_v<K, std::string> && Impl::FindsByStringView<Data>,
-		std::string_view, const K&>;
-		/// The key parameter of the lookup functions: std::string_view if the
-		/// container compares string keys with it, so that a lookup by
+		Impl::MemberName, const K&>;
+		/// The key parameter of the lookup functions: Impl::MemberName if the
+		/// container compares string keys with std::string_view, so that a lookup by
 		/// std::string_view or const char* creates no std::string.
 
 	Struct(): _data()
@@ -178,9 +245,9 @@ public:
 		/// Returns the Var with the given name, throws a
 		/// NotFoundException if the data member is not found.
 		///
-		/// A name that is not a K, such as a std::string_view, also
-		/// selects this operator on a non-const Struct, which then
-		/// does not insert.
+		/// A name that does not convert implicitly to K, such as a
+		/// std::string_view, also selects this operator on a non-const
+		/// Struct, which then does not insert.
 	{
 		return at(name);
 	}
@@ -196,7 +263,7 @@ public:
 		/// Returns the Var with the given name, throws a
 		/// NotFoundException naming the member if it is not found.
 	{
-		const auto it = _data.find(name);
+		const auto it = _data.find(keyOf(name));
 		if (it == _data.end()) throwNotFound(name);
 		return it->second;
 	}
@@ -204,21 +271,21 @@ public:
 	[[nodiscard]] inline bool contains(LookupKey name) const
 		/// Returns true if the Struct contains a member with the given name.
 	{
-		return _data.contains(name);
+		return _data.contains(keyOf(name));
 	}
 
 	[[nodiscard]] inline Iterator find(LookupKey name)
 		/// Returns an iterator, pointing to the <name,Var> pair containing
 		/// the element, or it returns end() if the member was not found
 	{
-		return _data.find(name);
+		return _data.find(keyOf(name));
 	}
 
 	[[nodiscard]] inline ConstIterator find(LookupKey name) const
 		/// Returns a const iterator, pointing to the <name,Var> pair containing
 		/// the element, or it returns end() if the member was not found
 	{
-		return _data.find(name);
+		return _data.find(keyOf(name));
 	}
 
 	[[nodiscard]] inline Iterator end()
@@ -324,9 +391,11 @@ public:
 		return _data.erase(key);
 	}
 
-	inline Iterator erase(ConstIterator it)
+	template <typename I> requires (std::is_same_v<I, Iterator> || std::is_same_v<I, ConstIterator>)
+	inline Iterator erase(I it)
 		/// Erases the element at the given position and returns
 		/// the iterator to the element that followed it.
+		/// A template, so that a name that converts to an iterator, such as a Var, erases by name.
 	{
 		return _data.erase(it);
 	}
@@ -421,10 +490,19 @@ private:
 		for (; it != end; ++it) _data.insert(ValueType(it->first, Var(it->second)));
 	}
 
+	[[nodiscard]] static decltype(auto) keyOf(LookupKey name) noexcept
+		/// Returns the key by which the container finds name.
+	{
+		if constexpr (std::is_same_v<LookupKey, Impl::MemberName>)
+			return name.view();
+		else
+			return name;
+	}
+
 	[[noreturn]] static void throwNotFound(LookupKey name)
 	{
 		if constexpr (std::is_same_v<K, std::string>)
-			throw NotFoundException(std::string(name));
+			throw NotFoundException(std::string(keyOf(name)));
 		else
 			throw NotFoundException(Var(name).toString());
 	}
@@ -468,14 +546,14 @@ public:
 	using SetType = S;
 	using ValueType = Struct<KeyType, MapType, SetType>;
 
-	static constexpr bool TRANSPARENT_LOOKUP = std::is_same_v<typename ValueType::LookupKey, std::string_view>;
+	static constexpr bool TRANSPARENT_LOOKUP = std::is_same_v<typename ValueType::LookupKey, Impl::MemberName>;
 		/// True if the struct finds members by std::string_view without building a std::string.
 
 	VarHolderImpl(const ValueType& val): _val(val)
 	{
 	}
 
-	explicit VarHolderImpl(ValueType&& val): _val(std::move(val))
+	explicit VarHolderImpl(ValueType&& val) noexcept(std::is_nothrow_move_constructible_v<ValueType>): _val(std::move(val))
 	{
 	}
 

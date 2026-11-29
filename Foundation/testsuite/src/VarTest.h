@@ -105,6 +105,8 @@ public:
 	void testLocalStorage();
 	void testCopyOnlyValue();
 	void testMoveUsesNothrowCopy();
+	void testThrowingHolderConstructorIsNotLocal();
+	void testDefaultMoveToOfLocalHolder();
 	void testCopyAssignmentPaths();
 	void testPlaceholderMarks();
 	void testPlaceholderFailedEmplaceLeavesItEmpty();
@@ -156,6 +158,7 @@ public:
 	void testStructAtThrowsNamingKey();
 	void testStructWithoutTransparentLookupInVar();
 	void testStructHeterogeneousLookup();
+	void testStructLookupByConvertibleName();
 	void testStructFromNameValuePairs();
 	void testStructInsertMovesValue();
 	void testStructTryEmplaceAndInsertOrAssign();
@@ -211,6 +214,8 @@ private:
 	void checkAtThrowsNamingKey();
 	template <typename S>
 	void checkHeterogeneousLookup();
+	template <typename S>
+	void checkLookupByConvertibleName();
 	template <typename S>
 	void checkConstructionFromPairs();
 	template <typename S>

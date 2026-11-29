@@ -1070,6 +1070,14 @@ void StringTest::testFloatToString()
 	assertTrue (doubleToStr(str, ival, 1, 15, ',') == "1,234,567,890.0");
 	ival = -123456789;
 	assertTrue (doubleToStr(str, ival, 1, 14, ',') == "-123,456,789.0");
+
+	// Beyond the decimal range, also where fixed notation would be shorter.
+	assertEqual ("1.8446744073709552e+19", doubleToStr(str, 1.8446744073709552e19));
+	assertEqual ("-1.2345678901234567e+19", doubleToStr(str, -1.2345678901234567e19));
+	assertEqual ("2.222222222222222e+19", doubleToStr(str, 2.2222222222222222e19));
+	assertEqual ("1e+300", doubleToStr(str, 1e300));
+	assertEqual ("1.5e-17", doubleToStr(str, 1.5e-17));
+	assertEqual ("1.2345678e+7", floatToStr(str, 12345678.f));
 }
 
 

@@ -2294,6 +2294,60 @@ void JSONTest::testConcurrentStringify()
 }
 
 
+void JSONTest::testConcurrentIteration()
+{
+	constexpr int THREAD_COUNT = 2;
+	constexpr int ITERATIONS = 1000;
+
+	Parser parser;
+	// Not const: the non-const begin() and end() mark the cached conversions stale.
+	Object::Ptr root = parser.parse("{\"a\":1,\"b\":2,\"c\":3}").extract<Object::Ptr>();
+
+	std::vector<int> mismatches(THREAD_COUNT, 0);
+	std::vector<std::exception_ptr> errors(THREAD_COUNT);
+	std::vector<std::thread> threads;
+	for (int t = 0; t < THREAD_COUNT; ++t)
+	{
+		threads.emplace_back([&, t]()
+		{
+			try
+			{
+				for (int i = 0; i < ITERATIONS; ++i)
+				{
+					int sum = 0;
+					for (auto it = root->begin(); it != root->end(); ++it)
+						sum += it->second.convert<int>();
+					if (sum != 6) ++mismatches[t];
+				}
+			}
+			catch (...)
+			{
+				errors[t] = std::current_exception();
+			}
+		});
+	}
+	for (auto& thread: threads) thread.join();
+
+	for (int t = 0; t < THREAD_COUNT; ++t)
+	{
+		if (errors[t]) std::rethrow_exception(errors[t]);
+		assertEqual (0, mismatches[t]);
+	}
+}
+
+
+void JSONTest::testDoubleBeyondIntegerRangeRoundTrip()
+{
+	const double values[] = {1.8446744073709552e19, -1.2345678901234567e19, 2.2222222222222222e19};
+	for (const double value: values)
+	{
+		const Var parsed = Var::parse(Var::toString(Var(value)));
+		assertTrue (parsed.type() == typeid(double));
+		assertEqual (value, parsed.extract<double>());
+	}
+}
+
+
 std::string JSONTest::getTestFilesPath(const std::string& type)
 {
 	std::ostringstream ostr;
@@ -3385,6 +3439,8 @@ CppUnit::Test* JSONTest::suite()
 	CppUnit_addTest(pSuite, JSONTest, testEscapeUnicode);
 	CppUnit_addTest(pSuite, JSONTest, testStringifyKeepsFlags);
 	CppUnit_addTest(pSuite, JSONTest, testConcurrentStringify);
+	CppUnit_addTest(pSuite, JSONTest, testConcurrentIteration);
+	CppUnit_addTest(pSuite, JSONTest, testDoubleBeyondIntegerRangeRoundTrip);
 	CppUnit_addTest(pSuite, JSONTest, testCopy);
 	CppUnit_addTest(pSuite, JSONTest, testCopyAssign);
 	CppUnit_addTest(pSuite, JSONTest, testCopyStruct);

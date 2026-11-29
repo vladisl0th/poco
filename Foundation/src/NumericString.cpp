@@ -218,8 +218,15 @@ void toShortestStr(char* buffer, int bufferSize, T value, int lowDec, int highDe
 	}
 	else
 	{
-		auto [ptr, ec] = std::to_chars(buffer, buffer + bufferSize, value);
+		// Without a format, std::to_chars writes fixed notation where it is shorter; double-conversion does not.
+		auto [ptr, ec] = std::to_chars(buffer, buffer + bufferSize, value, std::chars_format::scientific);
 		if (ec != std::errc()) { buffer[0] = '\0'; return; }
+		// std::to_chars pads the exponent to two digits; double-conversion does not.
+		if ((ptr[-3] == '+' || ptr[-3] == '-') && ptr[-2] == '0')
+		{
+			ptr[-2] = ptr[-1];
+			--ptr;
+		}
 		*ptr = '\0';
 	}
 }

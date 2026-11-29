@@ -448,9 +448,14 @@ class Foundation_API VarHolder
 	/// the only condition is that they reside in Poco namespace and implement the pure virtual functions
 	/// clone() and type().
 	///
+	/// A holder is stored locally only if it overrides moveTo() as noexcept or its
+	/// constructor from the value is noexcept.
+	///
 	/// A specialization whose destructor does nothing but destroy its value may declare
 	/// "using DestroysOnlyValue = VarHolderImpl;": for a trivially destructible value,
-	/// Var then reuses the storage without calling the destructor.
+	/// Var then reuses the storage without calling the destructor. One whose constructors
+	/// do nothing but construct the value may declare "using ConstructsOnlyValue = VarHolderImpl;"
+	/// instead of noexcept constructors.
 	///
 	/// Var recognizes the holders of the types in ValueTypes by a type id instead
 	/// of by type(). A specialization in another library declares its type id as
@@ -497,9 +502,8 @@ public:
 		///
 		/// The default implementation copies the value with clone().
 		/// A VarHolder that keeps it is stored in the local buffer of the
-		/// Placeholder only if its value type is nothrow copy constructible,
-		/// and its clone() must then not throw; otherwise it is stored on the
-		/// heap, and moveTo() is not called. A specialization whose value can
+		/// Placeholder only if its constructor from the value is noexcept;
+		/// otherwise it is stored on the heap, and moveTo() is not called. A specialization whose value can
 		/// be moved without an exception overrides it as noexcept, so that its
 		/// VarHolder can be stored locally.
 
@@ -860,11 +864,11 @@ class VarHolderImpl: public VarHolder
 	/// returning a const reference to the actual stored value.
 {
 public:
-	VarHolderImpl(const T& val): _val(val)
+	VarHolderImpl(const T& val) noexcept(std::is_nothrow_copy_constructible_v<T>): _val(val)
 	{
 	}
 
-	explicit VarHolderImpl(T&& val): _val(std::move(val))
+	explicit VarHolderImpl(T&& val) noexcept(std::is_nothrow_move_constructible_v<T>): _val(std::move(val))
 	{
 	}
 
@@ -928,7 +932,7 @@ public:
 	static_assert(std::is_floating_point_v<T> || sizeof(T) <= sizeof(Int64),
 		"VarHolderImpl holds integers of at most 64 bits, which it formats as Int64 or UInt64");
 
-	explicit VarHolderImpl(T val): _val(val)
+	explicit VarHolderImpl(T val) noexcept: _val(val)
 	{
 	}
 
@@ -1122,7 +1126,7 @@ class VarHolderImpl<T>: public VarHolder
 	/// underlying type, with Impl::convertNumber().
 {
 public:
-	explicit VarHolderImpl(T val): _val(val)
+	explicit VarHolderImpl(T val) noexcept: _val(val)
 	{
 	}
 
@@ -1280,7 +1284,7 @@ template <>
 class Foundation_API VarHolderImpl<bool>: public VarHolder
 {
 public:
-	VarHolderImpl(bool val): _val(val)
+	VarHolderImpl(bool val) noexcept: _val(val)
 	{
 	}
 
@@ -1400,7 +1404,7 @@ template <>
 class Foundation_API VarHolderImpl<char>: public VarHolder
 {
 public:
-	VarHolderImpl(char val): _val(val)
+	VarHolderImpl(char val) noexcept: _val(val)
 	{
 	}
 
@@ -1524,7 +1528,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(std::string&& val): _val(std::move(val))
+	explicit VarHolderImpl(std::string&& val) noexcept: _val(std::move(val))
 	{
 	}
 
@@ -1683,7 +1687,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(Poco::UTF16String&& val): _val(std::move(val))
+	explicit VarHolderImpl(Poco::UTF16String&& val) noexcept: _val(std::move(val))
 	{
 	}
 
@@ -1804,7 +1808,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(std::vector<T>&& val): _val(std::move(val))
+	explicit VarHolderImpl(std::vector<T>&& val) noexcept(std::is_nothrow_move_constructible_v<std::vector<T>>): _val(std::move(val))
 	{
 	}
 
@@ -1902,7 +1906,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(std::list<T>&& val): _val(std::move(val))
+	explicit VarHolderImpl(std::list<T>&& val) noexcept(std::is_nothrow_move_constructible_v<std::list<T>>): _val(std::move(val))
 	{
 	}
 
@@ -2005,7 +2009,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(std::deque<T>&& val): _val(std::move(val))
+	explicit VarHolderImpl(std::deque<T>&& val) noexcept(std::is_nothrow_move_constructible_v<std::deque<T>>): _val(std::move(val))
 	{
 	}
 
@@ -2099,7 +2103,7 @@ template <>
 class Foundation_API VarHolderImpl<DateTime>: public VarHolder
 {
 public:
-	VarHolderImpl(const DateTime& val): _val(val)
+	VarHolderImpl(const DateTime& val) noexcept(std::is_nothrow_copy_constructible_v<DateTime>): _val(val)
 	{
 	}
 
@@ -2174,7 +2178,7 @@ template <>
 class Foundation_API VarHolderImpl<LocalDateTime>: public VarHolder
 {
 public:
-	VarHolderImpl(const LocalDateTime& val): _val(val)
+	VarHolderImpl(const LocalDateTime& val) noexcept(std::is_nothrow_copy_constructible_v<LocalDateTime>): _val(val)
 	{
 	}
 
@@ -2252,7 +2256,7 @@ template <>
 class Foundation_API VarHolderImpl<Timestamp>: public VarHolder
 {
 public:
-	VarHolderImpl(const Timestamp& val): _val(val)
+	VarHolderImpl(const Timestamp& val) noexcept(std::is_nothrow_copy_constructible_v<Timestamp>): _val(val)
 	{
 	}
 
@@ -2327,7 +2331,7 @@ template <>
 class Foundation_API VarHolderImpl<UUID>: public VarHolder
 {
 public:
-	VarHolderImpl(const UUID& val): _val(val)
+	VarHolderImpl(const UUID& val) noexcept(std::is_nothrow_copy_constructible_v<UUID>): _val(val)
 	{
 	}
 

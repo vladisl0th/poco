@@ -22,6 +22,7 @@
 #include "Poco/SharedPtr.h"
 #include "Poco/Dynamic/Var.h"
 #include "Poco/ValueTypeId.h"
+#include <atomic>
 #include <vector>
 #include <iosfwd>
 #include <cstddef>
@@ -241,7 +242,7 @@ private:
 
 	ValueVec         _values;
 	mutable ArrayPtr _pArray;
-	mutable bool     _modified;
+	mutable std::atomic<bool> _modified;
 	// Note:
 	//  The flags are the defaults for stringify(out, indent, step) and
 	//  Dynamic::Var::toString(), which have no options argument.
@@ -306,7 +307,7 @@ inline Dynamic::Var& Array::mutableValue(std::size_t index)
 {
 	if (index >= _values.size()) throw RangeException("Array index out of range");
 
-	_modified = true;
+	_modified.store(true, std::memory_order_relaxed);
 	return _values[index];
 }
 
@@ -333,7 +334,7 @@ inline bool Array::isArray(ConstIterator& it) const
 inline Array& Array::add(const Dynamic::Var& value)
 {
 	_values.push_back(value);
-	_modified = true;
+	_modified.store(true, std::memory_order_relaxed);
 	return *this;
 }
 
@@ -342,7 +343,7 @@ inline Array& Array::set(unsigned int index, const Dynamic::Var& value)
 {
 	if (index >= _values.size()) _values.resize(index + 1);
 	_values[index] = value;
-	_modified = true;
+	_modified.store(true, std::memory_order_relaxed);
 	return *this;
 }
 
@@ -350,7 +351,7 @@ inline Array& Array::set(unsigned int index, const Dynamic::Var& value)
 inline void Array::remove(unsigned int index)
 {
 	_values.erase(_values.begin() + index);
-	_modified = true;
+	_modified.store(true, std::memory_order_relaxed);
 }
 
 
@@ -383,7 +384,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(JSON::Array::Ptr&& val): _val(std::move(val))
+	explicit VarHolderImpl(JSON::Array::Ptr&& val) noexcept(std::is_nothrow_move_constructible_v<JSON::Array::Ptr>): _val(std::move(val))
 	{
 	}
 
@@ -463,7 +464,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(JSON::Array&& val): _val(std::move(val))
+	explicit VarHolderImpl(JSON::Array&& val) noexcept(std::is_nothrow_move_constructible_v<JSON::Array>): _val(std::move(val))
 	{
 	}
 

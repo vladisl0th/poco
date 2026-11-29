@@ -590,6 +590,22 @@ void AnyTest::testAnyMoveUsesNothrowCopy()
 }
 
 
+void AnyTest::testAnyFailedMoveKeepsTargetValue()
+{
+	Any target = 42;
+	ThrowOnMove value(true);
+	try
+	{
+		target = std::move(value);
+		fail ("move must throw");
+	}
+	catch (RuntimeException&)
+	{
+	}
+	assertTrue (AnyCast<int>(target) == 42);
+}
+
+
 void AnyTest::testAnyCopyAssignmentPaths()
 {
 	const std::vector<int> values{1, 2, 3};
@@ -762,7 +778,8 @@ void AnyTest::testPlaceholder()
 	i = **sph.assign<std::shared_ptr<int>, int*>(new int(1));
 	assertTrue(1 == i);
 	assertFalse(sph.isEmpty());
-	assertTrue(sph.isLocal());
+	// on the heap: its construction from the pointer can throw
+	assertFalse(sph.isLocal());
 
 	Placeholder<Poco::SharedPtr<int>> psph;
 	assertTrue(psph.isEmpty());
@@ -771,7 +788,8 @@ void AnyTest::testPlaceholder()
 	i = **psph.assign<Poco::SharedPtr<int>, int*>(new int(2));
 	assertTrue(2 == i);
 	assertFalse(psph.isEmpty());
-	assertTrue(psph.isLocal());
+	// on the heap: its construction from the pointer can throw
+	assertFalse(psph.isLocal());
 
 	Placeholder<std::vector<int>> vph;
 	assertTrue(vph.isEmpty());
@@ -924,6 +942,7 @@ CppUnit::Test* AnyTest::suite()
 	CppUnit_addTest(pSuite, AnyTest, testAnyStringLiteral);
 	CppUnit_addTest(pSuite, AnyTest, testAnyRejectsArrayAndFunction);
 	CppUnit_addTest(pSuite, AnyTest, testAnyMoveUsesNothrowCopy);
+	CppUnit_addTest(pSuite, AnyTest, testAnyFailedMoveKeepsTargetValue);
 	CppUnit_addTest(pSuite, AnyTest, testAnyCopyAssignmentPaths);
 	CppUnit_addTest(pSuite, AnyTest, testAnyVolatileValue);
 	CppUnit_addTest(pSuite, AnyTest, testPlaceholder);

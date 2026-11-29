@@ -83,6 +83,8 @@ public:
 	void testEscapeUnicode();
 	void testStringifyKeepsFlags();
 	void testConcurrentStringify();
+	void testConcurrentIteration();
+	void testDoubleBeyondIntegerRangeRoundTrip();
 
 	void testCopy();
 	void testCopyAssign();

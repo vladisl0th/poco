@@ -170,7 +170,7 @@ template <>
 class Data_API VarHolderImpl<Poco::Data::Time>: public VarHolder
 {
 public:
-	VarHolderImpl(const Poco::Data::Time& val): _val(val)
+	VarHolderImpl(const Poco::Data::Time& val) noexcept(std::is_nothrow_copy_constructible_v<Poco::Data::Time>): _val(val)
 	{
 	}
 

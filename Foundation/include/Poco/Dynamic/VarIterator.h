@@ -424,6 +424,7 @@ inline void swap(BasicVarIterator<V>& it1, BasicVarIterator<V>& it2) noexcept
 
 
 #include "Poco/Dynamic/VarIteratorInstantiations.h"
+#include "Poco/Dynamic/Var.h"
 
 
 #endif // Foundation_VarIterator_INCLUDED

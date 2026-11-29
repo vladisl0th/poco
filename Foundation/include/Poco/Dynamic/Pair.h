@@ -122,7 +122,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(Pair<K>&& val): _val(std::move(val))
+	explicit VarHolderImpl(Pair<K>&& val) noexcept(std::is_nothrow_move_constructible_v<Pair<K>>): _val(std::move(val))
 	{
 	}
 

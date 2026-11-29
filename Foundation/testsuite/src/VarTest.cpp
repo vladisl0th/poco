@@ -92,6 +92,32 @@ struct ForeignNumber
 };
 
 
+struct LegacyValue
+	/// A trivially copyable value whose holder keeps the default moveTo()
+	/// and has a constructor that throws while *pThrowing is true.
+{
+	const bool* pThrowing;
+};
+
+
+class ConvertsToString
+	/// A name that converts only to std::string.
+{
+public:
+	explicit ConvertsToString(std::string name): _name(std::move(name))
+	{
+	}
+
+	operator std::string () const
+	{
+		return _name;
+	}
+
+private:
+	std::string _name;
+};
+
+
 class CountingIntHolder: public VarHolderImpl<int>
 	/// An int holder whose destructor counts how often it runs.
 {
@@ -680,7 +706,7 @@ class VarHolderImpl<ForeignNumber>: public VarHolder
 public:
 	VarHolderImpl() = delete;
 
-	explicit VarHolderImpl(const ForeignNumber& val): _val(val)
+	explicit VarHolderImpl(const ForeignNumber& val) noexcept: _val(val)
 	{
 	}
 
@@ -731,6 +757,52 @@ public:
 
 private:
 	ForeignNumber _val;
+};
+
+
+template <>
+class VarHolderImpl<LegacyValue>: public VarHolder
+	/// A holder written as for POCO 1.x: it keeps the default moveTo(),
+	/// and its constructor can throw.
+{
+public:
+	VarHolderImpl() = delete;
+
+	explicit VarHolderImpl(const LegacyValue& val): _val(val), _name("legacy")
+	{
+		if (*val.pThrowing) throw RuntimeException("holder construction failed");
+	}
+
+	VarHolderImpl(const VarHolderImpl&) = delete;
+	VarHolderImpl(VarHolderImpl&&) = delete;
+	VarHolderImpl& operator = (const VarHolderImpl&) = delete;
+	VarHolderImpl& operator = (VarHolderImpl&&) = delete;
+
+	~VarHolderImpl() override = default;
+
+	[[nodiscard]] const std::type_info& type() const override
+	{
+		return typeid(LegacyValue);
+	}
+
+	[[nodiscard]] VarHolder* clone(Placeholder<VarHolder>* pVarHolder) const override
+	{
+		return cloneHolder(pVarHolder, _val);
+	}
+
+	void convert(std::string& val) const override
+	{
+		val = _name;
+	}
+
+	[[nodiscard]] const LegacyValue& value() const
+	{
+		return _val;
+	}
+
+private:
+	LegacyValue _val;
+	std::string _name;
 };
 
 
@@ -4507,6 +4579,61 @@ void VarTest::testMoveUsesNothrowCopy()
 }
 
 
+void VarTest::testThrowingHolderConstructorIsNotLocal()
+{
+	bool throwing = false;
+	Var source = LegacyValue{&throwing};
+	assertFalse (source.isLocal());
+	throwing = true;
+
+	Var moved(std::move(source));
+	assertTrue (source.isEmpty());
+	assertTrue (moved.extract<LegacyValue>().pThrowing == &throwing);
+
+	Var other = 1;
+	moved.swap(other);
+	assertTrue (other.extract<LegacyValue>().pThrowing == &throwing);
+	assertTrue (moved.extract<int>() == 1);
+
+	Var assigned = 2;
+	assigned = std::move(other);
+	assertTrue (other.isEmpty());
+	assertTrue (assigned.extract<LegacyValue>().pThrowing == &throwing);
+
+	Var target = 3;
+	try
+	{
+		target = assigned;
+		fail ("copy must throw");
+	}
+	catch (RuntimeException&)
+	{
+	}
+	assertTrue (target.extract<int>() == 3);
+}
+
+
+void VarTest::testDefaultMoveToOfLocalHolder()
+{
+#ifdef POCO_NO_SOO
+	constexpr bool smallIsLocal = false;
+#else
+	constexpr bool smallIsLocal = true;
+#endif
+	Var source = ForeignNumber{5};
+	assertTrue (source.isLocal() == smallIsLocal);
+
+	Var moved(std::move(source));
+	assertTrue (source.isEmpty());
+	assertTrue (moved.extract<ForeignNumber>().value == 5);
+
+	Var other = 1;
+	moved.swap(other);
+	assertTrue (other.extract<ForeignNumber>().value == 5);
+	assertTrue (moved.extract<int>() == 1);
+}
+
+
 void VarTest::testCopyAssignmentPaths()
 {
 	DynamicStruct members;
@@ -5882,6 +6009,80 @@ void VarTest::testStructHeterogeneousLookup()
 
 
 template <typename S>
+void VarTest::checkLookupByConvertibleName()
+{
+	S s;
+	(void) s["a"];
+	(void) s[std::string("b")];
+	assertEqual (2, s.size());
+	try
+	{
+		(void) s[std::string_view("c")];
+		fail ("must throw");
+	}
+	catch (NotFoundException&)
+	{
+	}
+	assertEqual (2, s.size());
+
+	const S& constStruct = s;
+	const Var name("c");
+	s[name] = 3;
+	assertEqual (3, s.size());
+	assertTrue (constStruct[name] == 3);
+	assertTrue (s.at(name) == 3);
+	assertTrue (constStruct.at(name) == 3);
+	assertTrue (s.contains(name));
+	assertTrue (s.find(name) != s.end());
+	assertTrue (constStruct.find(name) != constStruct.end());
+	assertEqual (1, s.erase(name));
+	assertFalse (s.contains(name));
+	assertEqual (2, s.size());
+	Var mutableName("a");
+	assertTrue (s.contains(mutableName));
+	assertEqual (1, s.erase(mutableName));
+	assertEqual (1, s.size());
+	s[mutableName] = 1;
+	try
+	{
+		(void) constStruct[name];
+		fail ("must throw");
+	}
+	catch (NotFoundException& exc)
+	{
+		assertEqual ("c", messageOf(exc));
+	}
+
+	const ConvertsToString converted("d");
+	s[converted] = 4;
+	assertEqual (3, s.size());
+	assertTrue (constStruct[converted] == 4);
+	assertTrue (s.at(converted) == 4);
+	assertTrue (constStruct.at(converted) == 4);
+	assertTrue (s.contains(converted));
+	assertTrue (s.find(converted) != s.end());
+	assertTrue (constStruct.find(converted) != constStruct.end());
+	assertEqual (1, s.erase(converted));
+	assertFalse (s.contains(converted));
+}
+
+
+void VarTest::testStructLookupByConvertibleName()
+{
+	static_assert(!std::is_convertible_v<Var, std::string_view>);
+	checkLookupByConvertibleName<DynamicStruct>();
+	checkLookupByConvertibleName<OrderedDynamicStruct>();
+
+	static_assert(std::is_same_v<Struct<int>::LookupKey, const int&>);
+	Struct<int> intKeys;
+	intKeys[1] = 2;
+	assertTrue (intKeys.contains(1));
+	assertTrue (intKeys.at(1) == 2);
+	assertEqual (1, intKeys.erase(1));
+}
+
+
+template <typename S>
 void VarTest::checkConstructionFromPairs()
 {
 	const S one{{"a", 1}};
@@ -7234,6 +7435,8 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testLocalStorage);
 	CppUnit_addTest(pSuite, VarTest, testCopyOnlyValue);
 	CppUnit_addTest(pSuite, VarTest, testMoveUsesNothrowCopy);
+	CppUnit_addTest(pSuite, VarTest, testThrowingHolderConstructorIsNotLocal);
+	CppUnit_addTest(pSuite, VarTest, testDefaultMoveToOfLocalHolder);
 	CppUnit_addTest(pSuite, VarTest, testCopyAssignmentPaths);
 	CppUnit_addTest(pSuite, VarTest, testPlaceholderMarks);
 	CppUnit_addTest(pSuite, VarTest, testPlaceholderFailedEmplaceLeavesItEmpty);
@@ -7285,6 +7488,7 @@ CppUnit::Test* VarTest::suite()
 	CppUnit_addTest(pSuite, VarTest, testStructAtThrowsNamingKey);
 	CppUnit_addTest(pSuite, VarTest, testStructWithoutTransparentLookupInVar);
 	CppUnit_addTest(pSuite, VarTest, testStructHeterogeneousLookup);
+	CppUnit_addTest(pSuite, VarTest, testStructLookupByConvertibleName);
 	CppUnit_addTest(pSuite, VarTest, testStructFromNameValuePairs);
 	CppUnit_addTest(pSuite, VarTest, testStructInsertMovesValue);
 	CppUnit_addTest(pSuite, VarTest, testStructTryEmplaceAndInsertOrAssign);

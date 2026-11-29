@@ -136,8 +136,8 @@ public:
 
 	[[nodiscard]] bool hasNothrowClone() const noexcept
 		/// Returns true if the placeholder is empty or the content is stored
-		/// locally and its value is nothrow copy constructible, so that
-		/// cloning the content cannot throw.
+		/// locally and constructing its holder from a const reference to the
+		/// value cannot throw, so that cloning the content cannot throw.
 	{
 		return isEmpty() || (holder[TAG_BYTE] & NOTHROW_CLONE_FLAG) != 0;
 	}
@@ -200,7 +200,7 @@ public:
 		if constexpr (storesLocally<T, V>())
 		{
 			PlaceholderT* pContent = new (holder) T(std::forward<Args>(args)...);
-			setAllocation(Allocation::POCO_ANY_LOCAL, leafFlag<V>() | nothrowCloneFlag<V>() | destructionFlag<T, V>(), holderTypeId<T, V>());
+			setAllocation(Allocation::POCO_ANY_LOCAL, leafFlag<V>() | nothrowCloneFlag<T, V>() | destructionFlag<T, V>(), holderTypeId<T, V>());
 			return pContent;
 		}
 		else
@@ -241,11 +241,12 @@ public:
 		/// Returns true if a holder of type T for a value of type V is stored
 		/// in the local buffer: it fits into the buffer, needs no stronger
 		/// alignment than std::max_align_t, and moving it cannot throw, because
-		/// V is nothrow copy constructible or T declares moveTo() noexcept.
+		/// T declares moveTo() noexcept or constructing it from a const V& cannot throw
+		/// (see constructsWithoutException()), as the default moveTo() constructs it through clone().
 		/// Any other holder is stored on the heap, where a move takes the pointer.
 	{
 		return TypeSizeLE<T, SizeV>::value && alignof(T) <= alignof(AlignerType) &&
-			(std::is_nothrow_copy_constructible_v<V> ||
+			(constructsWithoutException<T, V, const V&>() ||
 				requires (T& holderRef, Placeholder* pPlaceholder) { { holderRef.moveTo(pPlaceholder) } noexcept; });
 	}
 
@@ -278,7 +279,8 @@ private:
 
 	static constexpr unsigned char NOTHROW_CLONE_FLAG = 0x40;
 		/// Set in the tag byte, next to the Allocation, if the content is
-		/// stored locally and the value is nothrow copy constructible.
+		/// stored locally and constructing its holder from a const reference to
+		/// the value cannot throw (see constructsWithoutException()).
 
 	static constexpr unsigned char DESTRUCTION_FLAG = 0x20;
 		/// Set in the tag byte, next to the Allocation, if the content must
@@ -297,10 +299,22 @@ private:
 		return Impl::IS_LEAF_VALUE<V> ? LEAF_FLAG : 0;
 	}
 
-	template <typename V>
+	template <typename T, typename V>
 	[[nodiscard]] static constexpr unsigned char nothrowCloneFlag()
 	{
-		return std::is_nothrow_copy_constructible_v<V> ? NOTHROW_CLONE_FLAG : 0;
+		return constructsWithoutException<T, V, const V&>() ? NOTHROW_CLONE_FLAG : 0;
+	}
+
+	template <typename T, typename V, typename Arg>
+	[[nodiscard]] static constexpr bool constructsWithoutException()
+		/// Returns true if constructing T from an Arg cannot throw: if V is nothrow
+		/// constructible from Arg when T declares "using ConstructsOnlyValue = T;",
+		/// whose constructors do nothing but construct the value, otherwise if T is.
+	{
+		if constexpr (requires { typename T::ConstructsOnlyValue; requires std::is_same_v<typename T::ConstructsOnlyValue, T>; })
+			return std::is_nothrow_constructible_v<V, Arg>;
+		else
+			return std::is_nothrow_constructible_v<T, Arg>;
 	}
 
 	template <typename T, typename V>

@@ -35,6 +35,15 @@
 #include <utility>
 
 
+// MSVC calls the DLL copy of an inline member of an exported class whose body calls a function
+// that is not exported; the destructor and the empty test of Var are force-inlined there.
+#if defined(_MSC_VER)
+#define POCO_VAR_INLINE POCO_ALWAYS_INLINE
+#else
+#define POCO_VAR_INLINE inline
+#endif
+
+
 namespace Poco::Dynamic {
 
 
@@ -247,7 +256,7 @@ public:
 	Var(Var&& other) noexcept;
 		/// Move constructor. Leaves other empty.
 
-	~Var() = default;
+	POCO_VAR_INLINE ~Var() = default;
 		/// Destroys the Var.
 
 	void swap(Var& other) noexcept;
@@ -321,13 +330,16 @@ public:
 		return result;
 	}
 
-	template <typename T>
+	template <typename T> requires (!std::is_same_v<std::remove_cv_t<T>, std::string_view>)
 	[[nodiscard]] operator T () const
 		/// Safe conversion operator for implicit type
 		/// conversions. If the requested type T is same as the
 		/// type being held, the operation performed is direct
 		/// extraction, otherwise it is the conversion of the value
 		/// from type currently held to the one requested.
+		///
+		/// A Var does not convert implicitly to std::string_view (it holds no view),
+		/// so that a Var name selects the std::string lookups of Struct.
 		///
 		/// Throws a RangeException if the value does not fit
 		/// into the result variable.
@@ -382,7 +394,7 @@ public:
 		T value(std::forward<Args>(args)...);
 		// Nothing can throw after the old content is destroyed: the value is already taken out,
 		// and a locally stored holder is built from it without an exception.
-		if constexpr (std::is_nothrow_move_constructible_v<T> && Placeholder<VarHolder>::storesLocally<VarHolderImpl<T>, T>())
+		if constexpr (std::is_nothrow_constructible_v<VarHolderImpl<T>, T&&> && Placeholder<VarHolder>::storesLocally<VarHolderImpl<T>, T>())
 		{
 			clear();
 			moveIn(std::move(value));
@@ -804,7 +816,7 @@ private:
 		}
 	}
 
-	[[nodiscard]] VarHolder* content() const
+	[[nodiscard]] POCO_VAR_INLINE VarHolder* content() const
 	{
 		return _placeholder.content();
 	}
@@ -839,7 +851,7 @@ private:
 		using ValueType = std::remove_cvref_t<T>;
 		// Nothing can throw after the old content is destroyed: the value is already taken out,
 		// and a locally stored holder is built from it without an exception.
-		if constexpr (std::is_nothrow_constructible_v<ValueType, T&&> && std::is_nothrow_move_constructible_v<ValueType> &&
+		if constexpr (std::is_nothrow_constructible_v<ValueType, T&&> && std::is_nothrow_constructible_v<VarHolderImpl<ValueType>, ValueType&&> &&
 			Placeholder<VarHolder>::storesLocally<VarHolderImpl<ValueType>, ValueType>())
 		{
 			ValueType copy(std::forward<T>(value));
@@ -1078,7 +1090,7 @@ inline bool Var::operator ! () const
 }
 
 
-inline bool Var::isEmpty() const
+POCO_VAR_INLINE bool Var::isEmpty() const
 {
 	return nullptr == content();
 }
@@ -1327,6 +1339,9 @@ inline T& operator %= (T& left, const Var& right)
 
 
 } // namespace Poco::Dynamic
+
+
+#undef POCO_VAR_INLINE
 
 
 #include "Poco/Dynamic/VarInstantiations.h"

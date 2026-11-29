@@ -49,6 +49,7 @@ public:
 	void testAnyStringLiteral();
 	void testAnyRejectsArrayAndFunction();
 	void testAnyMoveUsesNothrowCopy();
+	void testAnyFailedMoveKeepsTargetValue();
 	void testAnyCopyAssignmentPaths();
 	void testAnyVolatileValue();
 

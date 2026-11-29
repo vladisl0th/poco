@@ -26,7 +26,9 @@ Breaking Changes:
   Data value types include fewer other headers (listed in the release notes): code that relied on
   them includes them. A VarHolderImpl specialization of an
   application overrides isArray() and the element access functions if it holds a container of
-  Var, and is recompiled for the new virtual functions of VarHolder. The concepts and rules are
+  Var, and is recompiled for the new virtual functions of VarHolder. A holder is stored locally
+  only if it overrides moveTo() as noexcept or its constructor from the value is noexcept.
+  The concepts and rules are
   described in Foundation/doc/00100-DynamicValuesUserGuide.page, the old and the new behaviour and
   the migration in doc/99100-ReleaseNotes.page.
 - PR #5453 chore: constexpr-ify static constants -- in-class `static const` members with
@@ -347,7 +349,10 @@ Bug Fixes and Improvements:
   their cached conversion. Var is faster than in POCO 1.15.4 on Linux x86-64 with GCC:
   construction, copy and move 1.3x to 4.5x, arithmetic and comparisons 2.2x to 4.4x, sorting
   3.8x, Var::parse() 4.0x and the JSON output 2.3x; the cases are in VarBench of the Benchmark
-  application; a fuzz target checks Var::parse() and the JSON output.
+  application; a fuzz target checks Var::parse() and the JSON output. Poco::floatToStr(),
+  doubleToStr() and NumberFormatter write a number outside the fixed-notation range in scientific
+  notation on every platform (1.2345678e+7, 1.8446744073709552e+19), so that Var::parse() reads
+  the JSON output back.
 - GH #5538 Poco::RemotingNG::TCP::Listener: a subscription to events, its renewal or an unsubscribe
   that arrives while a two-way event awaits its reply on the same connection no longer stops the
   connection, the event and every other event of the object until the request times out. The thread

@@ -69,8 +69,8 @@ Object::Object(Object&& other) noexcept:
 	_lowercaseHex(other._lowercaseHex),
 	_pStruct(std::move(other._pStruct)),
 	_pOrdStruct(std::move(other._pOrdStruct)),
-	_structModified(other._structModified),
-	_ordStructModified(other._ordStructModified)
+	_structModified(other._structModified.load(std::memory_order_relaxed)),
+	_ordStructModified(other._ordStructModified.load(std::memory_order_relaxed))
 {
 }
 
@@ -93,8 +93,8 @@ Object &Object::operator = (const Object &other)
 			_lowercaseHex = other._lowercaseHex;
 			_pStruct = nullptr;
 			_pOrdStruct = nullptr;
-			_structModified = true;
-			_ordStructModified = true;
+			_structModified.store(true, std::memory_order_relaxed);
+			_ordStructModified.store(true, std::memory_order_relaxed);
 			syncKeys(other._keys);
 		}
 		catch (...)
@@ -116,8 +116,8 @@ Object& Object::operator = (Object&& other) noexcept
 	_lowercaseHex = other._lowercaseHex;
 	_pStruct = std::move(other._pStruct);
 	_pOrdStruct = std::move(other._pOrdStruct);
-	_structModified = other._structModified;
-	_ordStructModified = other._ordStructModified;
+	_structModified.store(other._structModified.load(std::memory_order_relaxed), std::memory_order_relaxed);
+	_ordStructModified.store(other._ordStructModified.load(std::memory_order_relaxed), std::memory_order_relaxed);
 
 	return *this;
 }
@@ -226,8 +226,8 @@ Object& Object::set(const std::string& key, const Dynamic::Var& value)
 {
 	const auto [it, inserted] = _values.insert_or_assign(key, value);
 	if (inserted && _preserveInsOrder) _keys.emplace_back(it);
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 	return *this;
 }
 
@@ -249,7 +249,7 @@ Object::operator const Poco::DynamicStruct& () const
 	{
 		resetDynStruct(_pStruct);
 	}
-	else if (_structModified)
+	else if (_structModified.load(std::memory_order_relaxed))
 	{
 		auto it = _values.begin();
 		const auto end = _values.end();
@@ -269,7 +269,7 @@ Object::operator const Poco::DynamicStruct& () const
 				_pStruct->insert(it->first, it->second);
 			}
 		}
-		_structModified = false;
+		_structModified.store(false, std::memory_order_relaxed);
 	}
 
 	return *_pStruct;
@@ -282,7 +282,7 @@ Object::operator const Poco::OrderedDynamicStruct& () const
 	{
 		resetDynStruct(_pOrdStruct);
 	}
-	else if (_ordStructModified)
+	else if (_ordStructModified.load(std::memory_order_relaxed))
 	{
 		if (_preserveInsOrder)
 		{
@@ -326,7 +326,7 @@ Object::operator const Poco::OrderedDynamicStruct& () const
 				}
 			}
 		}
-		_ordStructModified = false;
+		_ordStructModified.store(false, std::memory_order_relaxed);
 	}
 
 	return *_pOrdStruct;
@@ -339,8 +339,8 @@ void Object::clear()
 	_keys.clear();
 	_pStruct = nullptr;
 	_pOrdStruct = nullptr;
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 }
 
 

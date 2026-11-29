@@ -26,6 +26,7 @@
 #include "Poco/Dynamic/Var.h"
 #include "Poco/Dynamic/Struct.h"
 #include "Poco/Nullable.h"
+#include <atomic>
 #include <map>
 #include <vector>
 #include <deque>
@@ -387,8 +388,8 @@ private:
 	bool              _lowercaseHex;
 	mutable StructPtr    _pStruct;
 	mutable OrdStructPtr _pOrdStruct;
-	mutable bool         _structModified;
-	mutable bool         _ordStructModified;
+	mutable std::atomic<bool> _structModified;
+	mutable std::atomic<bool> _ordStructModified;
 };
 
 
@@ -421,8 +422,8 @@ inline bool Object::getLowercaseHex() const
 
 inline Object::Iterator Object::begin()
 {
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 	return _values.begin();
 }
 
@@ -435,8 +436,8 @@ inline Object::ConstIterator Object::begin() const
 
 inline Object::Iterator Object::end()
 {
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 	return _values.end();
 }
 
@@ -455,8 +456,8 @@ inline Object::ConstIterator Object::find(const std::string& key) const
 
 inline Dynamic::Var& Object::mutableValue(ConstIterator it)
 {
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 	// Erasing the empty range at it returns it as an Iterator.
 	return _values.erase(it, it)->second;
 }
@@ -524,8 +525,8 @@ inline void Object::remove(const std::string& key)
 		}
 	}
 	_values.erase(key);
-	_structModified = true;
-	_ordStructModified = true;
+	_structModified.store(true, std::memory_order_relaxed);
+	_ordStructModified.store(true, std::memory_order_relaxed);
 }
 
 
@@ -567,7 +568,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(JSON::Object::Ptr&& val): _val(std::move(val))
+	explicit VarHolderImpl(JSON::Object::Ptr&& val) noexcept(std::is_nothrow_move_constructible_v<JSON::Object::Ptr>): _val(std::move(val))
 	{
 	}
 
@@ -667,7 +668,7 @@ public:
 	{
 	}
 
-	explicit VarHolderImpl(JSON::Object&& val): _val(std::move(val))
+	explicit VarHolderImpl(JSON::Object&& val) noexcept(std::is_nothrow_move_constructible_v<JSON::Object>): _val(std::move(val))
 	{
 	}
 
